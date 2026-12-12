@@ -66,6 +66,7 @@ export default function LiffV2() {
   const [qr, setQr] = useState<{ dataUrl: string; expiresAt: number } | null>(null);
   const [now, setNow] = useState(Date.now());
   const [busy, setBusy] = useState(false);
+  const [needsLogin, setNeedsLogin] = useState(false);
   const [toast, setToast] = useState('');
   const [wish, setWish] = useState('');
   const tokenRef = useRef('');
@@ -102,8 +103,15 @@ export default function LiffV2() {
     let cancelled = false;
     (async () => {
       try {
-        await liff.init({ liffId: LIFF_ID });
-        if (!liff.isLoggedIn()) { setStatus('請從 LINE 開啟此頁面'); liff.login({ redirectUri: window.location.href }); return; }
+        await liff.init({ liffId: LIFF_ID, withLoginOnExternalBrowser: false });
+        if (!liff.isLoggedIn()) {
+          // 從 LINE 聊天點連結是外部瀏覽器（非 LIFF 瀏覽器）：自動 liff.login 會帶
+          // redirectUri=目前網址，未註冊 Callback URL 的網域（Preview）會被 LINE 回 400。
+          // LIFF 瀏覽器內才自動登入；外部先以訪客瀏覽，由使用者按鈕手動登入。
+          if (liff.isInClient()) { liff.login({ redirectUri: `${window.location.origin}/liff-v2` }); return; }
+          if (!cancelled) { setNeedsLogin(true); setStatus('尚未登入 LINE，可先瀏覽今日口味與點餐；點數、付款碼需登入。'); }
+          return;
+        }
         tokenRef.current = liff.getAccessToken() || '';
         const p = await liff.getProfile();
         let memberNo = '';
@@ -138,6 +146,12 @@ export default function LiffV2() {
     return () => window.clearInterval(t);
   }, [tab, loadQr]);
   useEffect(() => { const t = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(t); }, []);
+
+  const manualLogin = () => {
+    // redirectUri 必須與 LINE Login channel 已註冊的 Callback URL 完全一致，
+    // 未註冊的網域（新 Preview）按下去仍會 400，需先在 LINE Developers 加入。
+    liff.login({ redirectUri: `${window.location.origin}/liff-v2` });
+  };
 
   const toggleFlavor = (name: string) => {
     if (!picking) return;
@@ -216,7 +230,7 @@ export default function LiffV2() {
         <div><p className="kicker">OMG! ON MY GELATO</p><h1>{profile ? `${profile.displayName}，你好` : 'OMG 會員'}</h1></div>
         <span className={`shop ${shop.isOpen ? 'open' : 'closed'}`}>{shop.isOpen ? '營業中' : '休息中'}</span>
       </header>
-      {status && <p className="notice">{status}</p>}
+      {status && <p className="notice">{status}{needsLogin && <> <button className="loginBtn" onClick={manualLogin}>使用 LINE 登入</button></>}</p>}
       {toast && <div className="toast">{toast}</div>}
 
       {tab === 'home' && (
@@ -353,7 +367,8 @@ h1{font-size:26px;margin:4px 0}h2{font-size:20px;margin:22px 0 10px}h3{margin:0 
 .center{text-align:center}.balance{font-size:56px;font-weight:800;color:#8F4F27}
 .progress{height:10px;background:#F3EFE9;border-radius:999px;overflow:hidden}.progress span{display:block;height:100%;background:#B36A3C;border-radius:999px}
 .plus{color:#2F7A3E}.minus{color:#D64533}.input{width:100%;box-sizing:border-box;padding:14px;border-radius:14px;border:1px solid #ECE5DC;font-size:16px}
-.avatar{border-radius:50%}.notice{background:#F7ECDF;padding:12px;border-radius:14px}
+.avatar{border-radius:50%}.loginBtn{margin-left:8px;padding:8px 14px;border:0;border-radius:999px;background:#B36A3C;color:#fff;font-weight:700;font-size:14px}
+.notice{background:#F7ECDF;padding:12px;border-radius:14px}
 .toast{position:fixed;left:50%;bottom:104px;transform:translateX(-50%);background:#181512;color:#fff;padding:12px 18px;border-radius:999px;z-index:30;max-width:88vw;text-align:center}
 .sheetWrap{position:fixed;inset:0;background:rgba(24,21,18,.4);z-index:20;display:flex;align-items:flex-end;justify-content:center}
 .sheet{background:#FAF8F5;width:100%;max-width:430px;border-radius:26px 26px 0 0;padding:22px 18px calc(22px + env(safe-area-inset-bottom))}
