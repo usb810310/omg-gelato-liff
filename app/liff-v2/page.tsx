@@ -40,6 +40,25 @@ const STATUS_LABEL: Record<string, string> = {
   ready: '可取餐', completed: '已完成', cancelled: '已取消', rejected: '已拒單', voided: '已作廢',
 };
 
+const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = {
+  home: { kicker: 'OMG! ON MY GELATO', title: '今天想吃什麼口味？', desc: '今日口味每日新鮮上架，線上點餐到店取餐。' },
+  points: { kicker: 'POINTS', title: '點數兌換', desc: '獨享杯、雙重奏各集 1 點，分享盒集 3 點。集滿 10 點，免費送你一杯。' },
+  qr: { kicker: 'PAYMENT CODE', title: '付款碼', desc: '結帳時出示給店員掃描，快速集點。' },
+  service: { kicker: 'SERVICE', title: '服務', desc: '訂單狀態、許願池與門市資訊。' },
+  member: { kicker: 'MEMBER CENTER', title: '會員中心', desc: '你的點數、兌換券與集點規則。' },
+};
+
+function NavIcon({ tab, active }: { tab: Tab; active: boolean }) {
+  const common = { width: 24, height: 24, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true };
+  if (tab === 'home') return <svg {...common}><path d="M3 11.5 12 4l9 7.5" /><path d="M5.5 10v9h13v-9" /><path d="M9.5 19v-5h5v5" /></svg>;
+  if (tab === 'points') return active
+    ? <span className="pIcon pActive"><span className="pRing">P</span></span>
+    : <span className="pIcon">P</span>;
+  if (tab === 'qr') return <svg {...common}><circle cx="12" cy="12" r="8.5" /><path d="M12 7v10M15 9.2c-.6-.8-1.7-1.2-3-1.2-1.7 0-3 .9-3 2.1 0 2.9 6 1.5 6 4 0 1.2-1.3 2.1-3 2.1-1.3 0-2.4-.5-3-1.3" /></svg>;
+  if (tab === 'service') return <svg {...common}><path d="M4 16a8 8 0 0 1 16 0" /><path d="M2.5 16h19" /><path d="M12 8V6.5" /></svg>;
+  return <svg {...common}><circle cx="12" cy="8" r="3.6" /><path d="M5 20c1.4-3.2 4-4.8 7-4.8s5.6 1.6 7 4.8" /></svg>;
+}
+
 function db() {
   const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
   return getDatabase(app);
@@ -226,9 +245,13 @@ export default function LiffV2() {
   return (
     <main className="liffv2">
       <style>{CSS}</style>
-      <header className="top">
-        <div><p className="kicker">OMG! ON MY GELATO</p><h1>{profile ? `${profile.displayName}，你好` : 'OMG 會員'}</h1></div>
-        <span className={`shop ${shop.isOpen ? 'open' : 'closed'}`}>{shop.isOpen ? '營業中' : '休息中'}</span>
+      <header className="pageHead">
+        <div className="pageHeadRow">
+          <p className="kicker">{PAGE_HEAD[tab].kicker}</p>
+          <span className={`shop ${shop.isOpen ? 'open' : 'closed'}`}>{shop.isOpen ? '營業中' : '休息中'}</span>
+        </div>
+        <h1>{tab === 'home' && profile ? `${profile.displayName}，今天想吃什麼？` : PAGE_HEAD[tab].title}</h1>
+        <p className="pageDesc">{PAGE_HEAD[tab].desc}</p>
       </header>
       {status && <div className="notice"><p>{status}</p>{needsLogin && <button className="loginBtn" onClick={manualLogin}>使用 LINE 登入</button>}</div>}
       {toast && <div className="toast">{toast}</div>}
@@ -239,15 +262,18 @@ export default function LiffV2() {
           <div className="chips">{flavors.length ? flavors.map((f) => (
             <span key={f.id} className={`chip ${f.soldOut ? 'soldout' : ''}`}>{f.name}{f.soldOut ? '・售完' : ''}</span>
           )) : <p className="muted">今日口味尚未上架</p>}</div>
-          <h2>線上點餐</h2>
+          <div className="sectionRow"><h2>線上點餐</h2><span className="sectionNote">現場付款</span></div>
+          <div className="grid2">
           {PRODUCTS.map((p) => (
             <article key={p.name} className="card product">
+              <span className="iconTile" aria-hidden="true">{p.flavorCount === 1 ? '🍨' : p.flavorCount === 2 ? '🍦' : '🎁'}</span>
               <strong className="productName">{p.name}</strong>
               <p className="muted productDesc">{p.desc}・集 {p.points} 點</p>
-              <div className="productFoot"><span className="price">${p.price}</span>
-              <button className="btn pickBtn" onClick={() => { setPicking(p); setPicked([]); }}>選口味</button></div>
+              <span className="price">${p.price}</span>
+              <button className="btn primary cardBtn" onClick={() => { setPicking(p); setPicked([]); }}>選口味</button>
             </article>
           ))}
+          </div>
           {cart.length > 0 && (
             <article className="card">
               <h3>購物車</h3>
@@ -262,14 +288,24 @@ export default function LiffV2() {
 
       {tab === 'points' && (
         <section>
-          <article className="card center"><p className="muted">目前點數</p><div className="balance">{balance}</div>
-            <div className="progress"><span style={{ width: `${Math.min(100, (balance % 10) * 10)}%` }} /></div>
-            <p className="muted">集滿 10 點換一杯</p></article>
-          <h2>點數兌換</h2>
+          <article className="pointsCard">
+            <p className="pointsKicker">MY POINTS</p>
+            <div className="balanceRow"><span className="balance">{balance}</span><span className="balanceUnit">點</span></div>
+            <div className="progress"><span style={{ width: `${balance >= 10 ? 100 : (balance % 10) * 10}%` }} /></div>
+            <p className="pointsHint">{balance >= 10 ? '已集滿 10 點，可以免費兌換一杯囉！' : `再集 ${10 - (balance % 10)} 點，免費換一杯`}</p>
+          </article>
+          <div className="sectionRow"><h2>兌換好禮</h2><span className="sectionNote">兌換後發券至下方</span></div>
+          <div className="grid2">
           {MEMBER_REWARD_OPTIONS.map((r) => (
-            <article key={r.type} className="card row"><div><strong>{r.title}</strong><p className="muted">{r.pointsCost} 點</p></div>
-              <button className="btn" disabled={busy || balance < r.pointsCost} onClick={() => redeem(r.type, r.title)}>兌換</button></article>
+            <article key={r.type} className="card product">
+              <span className="iconTile" aria-hidden="true">{r.type.includes('duet') ? '🍨' : '🍦'}</span>
+              <strong className="productName">{r.title}{r.pointsCost === 10 ? '免費兌換' : ''}</strong>
+              <p className="muted productDesc">{r.description}</p>
+              <span className="price">{r.pointsCost} 點</span>
+              <button className="btn primary cardBtn" disabled={busy || balance < r.pointsCost} onClick={() => redeem(r.type, r.title)}>立即兌換</button>
+            </article>
           ))}
+          </div>
           {vouchers.length > 0 && <><h2>我的兌換券</h2>{vouchers.map(([id, v]) => (
             <article key={id} className="card row"><strong>{v.title}</strong><span className="muted">到店出示核銷</span></article>))}</>}
           <h2>點數紀錄</h2>
@@ -282,8 +318,7 @@ export default function LiffV2() {
 
       {tab === 'qr' && (
         <section className="center">
-          <h2>付款碼</h2>
-          <article className="card center">
+          <article className="card center qrCard">
             {qr ? <img src={qr.dataUrl} alt="會員付款碼" width={240} height={240} /> : <p className="muted">產生中…</p>}
             <p className="muted">{profile?.memberNo ? `會員編號 ${profile.memberNo}・` : ''}{qrLeft} 秒後自動刷新</p>
             <p><strong>{balance} 點</strong></p>
@@ -345,7 +380,7 @@ export default function LiffV2() {
       <nav className="nav">
         {([['home', '首頁'], ['points', '點數兌換'], ['qr', '付款碼'], ['service', '服務'], ['member', '會員中心']] as [Tab, string][]).map(([key, label]) => (
           <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
-            {key === 'points' ? <span className="pIcon">P</span> : <span className="navSpacer" aria-hidden="true" />}<span className="navLabel">{label}</span>
+            <NavIcon tab={key} active={tab === key} /><span className="navLabel">{label}</span>
           </button>
         ))}
       </nav>
@@ -354,36 +389,47 @@ export default function LiffV2() {
 }
 
 const CSS = `
-.liffv2{box-sizing:border-box;max-width:430px;margin:0 auto;padding:20px 16px calc(128px + env(safe-area-inset-bottom));background:#FAF8F5;color:#181512;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Noto Sans TC",sans-serif;min-height:100dvh}
+.liffv2{box-sizing:border-box;max-width:430px;margin:0 auto;padding:26px 18px calc(132px + env(safe-area-inset-bottom));background:#FAF8F5;color:#181512;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Noto Sans TC",sans-serif;min-height:100dvh}
 .liffv2 *{box-sizing:border-box}
-.top{display:flex;justify-content:space-between;align-items:center;gap:12px}.top>div{min-width:0}.kicker{font-size:11px;letter-spacing:.14em;color:#B36A3C;font-weight:700;margin:0;white-space:nowrap}
-h1{font-size:26px;margin:4px 0;line-height:1.2}h2{font-size:20px;margin:24px 0 10px;line-height:1.25}h3{margin:0 0 8px}
-.shop{flex:none;padding:6px 12px;border-radius:999px;font-weight:700;font-size:14px;white-space:nowrap}.shop.open{background:#E3F2E6;color:#2F7A3E}.shop.closed{background:#FBE7E2;color:#D64533}
-.card{background:#fff;border-radius:20px;padding:16px;margin:10px 0;box-shadow:0 2px 14px rgba(24,21,18,.06)}
-.row{display:flex;justify-content:space-between;align-items:center;gap:12px}.row>*{min-width:0}.muted{color:#8A7F73;font-size:14px;line-height:1.45}
-.product{display:flex;flex-direction:column;gap:4px}.productName{font-size:18px;line-height:1.3}.productDesc{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.productFoot{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:10px}
-.price{font-size:24px;font-weight:800;color:#B36A3C;white-space:nowrap}
-.btn{flex:none;border:0;border-radius:999px;padding:10px 18px;background:#F3EFE9;color:#8F4F27;font-weight:700;font-size:15px;white-space:nowrap}
-.pickBtn{min-width:96px;padding:12px 20px}
+.pageHead{margin-bottom:18px}.pageHeadRow{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.kicker{font-size:13px;letter-spacing:.18em;color:#B36A3C;font-weight:800;margin:0;white-space:nowrap}
+h1{font-size:34px;margin:8px 0 6px;line-height:1.2;letter-spacing:-.01em}h2{font-size:22px;margin:26px 0 12px;line-height:1.25}h3{margin:0 0 8px}
+.pageDesc{color:#8A7F73;font-size:15px;line-height:1.6;margin:0}
+.shop{flex:none;padding:6px 12px;border-radius:999px;font-weight:700;font-size:13px;white-space:nowrap}.shop.open{background:#E3F2E6;color:#2F7A3E}.shop.closed{background:#FBE7E2;color:#D64533}
+.sectionRow{display:flex;justify-content:space-between;align-items:baseline;gap:12px}.sectionRow h2{margin-bottom:12px}.sectionNote{color:#8A7F73;font-size:13px;white-space:nowrap}
+.card{background:#fff;border:1px solid #F0E8DE;border-radius:24px;padding:18px;margin:10px 0;box-shadow:0 4px 20px rgba(179,106,60,.07)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}.grid2 .card{margin:0}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px}.row>*{min-width:0}.muted{color:#8A7F73;font-size:14px;line-height:1.5}
+.product{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.iconTile{width:52px;height:52px;border-radius:16px;background:#F7ECDF;display:grid;place-items:center;font-size:27px;margin-bottom:6px}
+.productName{font-size:17px;line-height:1.35}.productDesc{margin:0}
+.price{font-size:21px;font-weight:800;color:#B36A3C;white-space:nowrap;margin-top:4px}
+.btn{flex:none;border:0;border-radius:999px;padding:10px 18px;background:#F3EFE9;color:#8F4F27;font-weight:700;font-size:15px;white-space:nowrap;cursor:pointer}
 .btn.primary{background:#B36A3C;color:#fff}.btn.big{width:100%;padding:15px;font-size:17px;margin-top:12px}.btn.danger{background:#FBE7E2;color:#D64533}
+.cardBtn{width:100%;padding:13px;margin-top:10px;font-size:16px}
 .btn:disabled{opacity:.45}.chips{display:flex;flex-wrap:wrap;gap:8px}
-.chip{background:#fff;border:1px solid #ECE5DC;border-radius:999px;padding:8px 14px;font-size:15px;white-space:nowrap;line-height:1.3}.chip.soldout{color:#B9AEA1;text-decoration:line-through}
+.chip{background:#fff;border:1px solid #ECE5DC;border-radius:999px;padding:9px 15px;font-size:15px;white-space:nowrap;line-height:1.3}.chip.soldout{color:#B9AEA1;text-decoration:line-through}
 .btnChip.sel{background:#B36A3C;color:#fff;border-color:#B36A3C}
-.center{text-align:center}.balance{font-size:56px;font-weight:800;color:#8F4F27;line-height:1.1}
-.progress{height:10px;background:#F3EFE9;border-radius:999px;overflow:hidden;margin:10px 0}.progress span{display:block;height:100%;background:#B36A3C;border-radius:999px}
-.plus{color:#2F7A3E;white-space:nowrap}.minus{color:#D64533;white-space:nowrap}.input{width:100%;padding:14px;border-radius:14px;border:1px solid #ECE5DC;font-size:16px}
+.center{text-align:center}
+.pointsCard{background:linear-gradient(135deg,#FF9A1F,#F57C00);border-radius:30px;padding:26px 24px;color:#fff;box-shadow:0 16px 36px rgba(245,124,0,.32);margin:6px 0 4px}
+.pointsKicker{letter-spacing:.2em;font-weight:800;font-size:13px;margin:0;opacity:.92}
+.balanceRow{display:flex;align-items:baseline;gap:8px;margin:6px 0 4px}.balance{font-size:72px;font-weight:800;line-height:1.05;letter-spacing:-.02em}.balanceUnit{font-size:20px;font-weight:700}
+.progress{height:12px;background:rgba(255,255,255,.35);border-radius:999px;overflow:hidden;margin:14px 0 12px}.progress span{display:block;height:100%;background:#fff;border-radius:999px;transition:width .4s ease}
+.pointsHint{margin:0;font-size:15px;line-height:1.55}
+.qrCard{padding:26px 18px}.qrCard img{max-width:100%;height:auto}
+.plus{color:#2F7A3E;white-space:nowrap}.minus{color:#D64533;white-space:nowrap}.input{width:100%;padding:14px;border-radius:16px;border:1px solid #ECE5DC;font-size:16px;background:#FAF8F5}
 .avatar{border-radius:50%}
-.notice{background:#F7ECDF;padding:16px;border-radius:18px;margin:14px 0}.notice p{margin:0;line-height:1.55;font-size:15px}
-.loginBtn{display:block;width:100%;margin-top:12px;padding:13px 18px;border:0;border-radius:999px;background:#B36A3C;color:#fff;font-weight:700;font-size:16px;white-space:nowrap}
-.toast{position:fixed;left:50%;bottom:calc(112px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#181512;color:#fff;padding:12px 18px;border-radius:999px;z-index:30;max-width:88vw;text-align:center}
+.notice{background:#F7ECDF;padding:16px;border-radius:20px;margin:0 0 16px}.notice p{margin:0;line-height:1.55;font-size:15px}
+.loginBtn{display:block;width:100%;margin-top:12px;padding:13px 18px;border:0;border-radius:999px;background:#B36A3C;color:#fff;font-weight:700;font-size:16px;white-space:nowrap;cursor:pointer}
+.toast{position:fixed;left:50%;bottom:calc(118px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#181512;color:#fff;padding:12px 18px;border-radius:999px;z-index:30;max-width:88vw;text-align:center}
 .sheetWrap{position:fixed;inset:0;background:rgba(24,21,18,.4);z-index:20;display:flex;align-items:flex-end;justify-content:center}
-.sheet{background:#FAF8F5;width:100%;max-width:430px;border-radius:26px 26px 0 0;padding:22px 18px calc(22px + env(safe-area-inset-bottom));max-height:88dvh;overflow-y:auto}
-.nav{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(12px + env(safe-area-inset-bottom));width:min(430px,calc(100vw - 24px));display:flex;background:rgba(255,255,255,.94);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-radius:999px;padding:6px;box-shadow:0 8px 30px rgba(24,21,18,.14);z-index:25}
-.nav button{flex:1 1 0;min-width:0;height:56px;border:0;background:transparent;padding:6px 2px;border-radius:999px;font-size:13px;font-weight:600;color:#8A7F73;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px}
-.nav button.active{background:#B36A3C;color:#fff}
+.sheet{background:#FAF8F5;width:100%;max-width:430px;border-radius:28px 28px 0 0;padding:24px 18px calc(22px + env(safe-area-inset-bottom));max-height:88dvh;overflow-y:auto}
+.nav{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom));width:min(430px,calc(100vw - 28px));display:flex;background:rgba(255,255,255,.96);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1.5px solid #3A332C;border-radius:999px;padding:7px;box-shadow:0 10px 32px rgba(24,21,18,.13);z-index:25}
+.nav button{flex:1 1 0;min-width:0;height:60px;border:0;background:transparent;padding:7px 2px;border-radius:999px;font-size:13px;font-weight:600;color:#181512;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer;transition:background .25s ease}
+.nav button.active{background:#ECECEC;font-weight:800}
 .navLabel{white-space:nowrap;line-height:1.1}
-.navSpacer{width:20px;height:20px;flex:none}
-.pIcon{width:20px;height:20px;flex:none;border:2px solid currentColor;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:800;line-height:1}
-@media (max-width:380px){.nav button{font-size:12px}.productDesc{font-size:13px}}
+.pIcon{width:25px;height:25px;flex:none;border:2px solid #181512;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:800;line-height:1;color:#181512}
+.pIcon.pActive{background:#F57C00;border-color:#F57C00;color:#fff}
+.pRing{width:19px;height:19px;border:1.6px solid #fff;border-radius:50%;display:grid;place-items:center;font-size:11px}
+@media (max-width:380px){.nav button{font-size:12px}h1{font-size:30px}.balance{font-size:60px}}
 `;
