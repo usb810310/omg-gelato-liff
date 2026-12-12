@@ -230,7 +230,7 @@ export default function LiffV2() {
         <div><p className="kicker">OMG! ON MY GELATO</p><h1>{profile ? `${profile.displayName}，你好` : 'OMG 會員'}</h1></div>
         <span className={`shop ${shop.isOpen ? 'open' : 'closed'}`}>{shop.isOpen ? '營業中' : '休息中'}</span>
       </header>
-      {status && <p className="notice">{status}{needsLogin && <> <button className="loginBtn" onClick={manualLogin}>使用 LINE 登入</button></>}</p>}
+      {status && <div className="notice"><p>{status}</p>{needsLogin && <button className="loginBtn" onClick={manualLogin}>使用 LINE 登入</button>}</div>}
       {toast && <div className="toast">{toast}</div>}
 
       {tab === 'home' && (
@@ -241,10 +241,11 @@ export default function LiffV2() {
           )) : <p className="muted">今日口味尚未上架</p>}</div>
           <h2>線上點餐</h2>
           {PRODUCTS.map((p) => (
-            <article key={p.name} className="card row">
-              <div><strong>{p.name}</strong><p className="muted">{p.desc}・集 {p.points} 點</p></div>
-              <div className="price">${p.price}</div>
-              <button className="btn" onClick={() => { setPicking(p); setPicked([]); }}>選口味</button>
+            <article key={p.name} className="card product">
+              <strong className="productName">{p.name}</strong>
+              <p className="muted productDesc">{p.desc}・集 {p.points} 點</p>
+              <div className="productFoot"><span className="price">${p.price}</span>
+              <button className="btn pickBtn" onClick={() => { setPicking(p); setPicked([]); }}>選口味</button></div>
             </article>
           ))}
           {cart.length > 0 && (
@@ -344,7 +345,7 @@ export default function LiffV2() {
       <nav className="nav">
         {([['home', '首頁'], ['points', '點數兌換'], ['qr', '付款碼'], ['service', '服務'], ['member', '會員中心']] as [Tab, string][]).map(([key, label]) => (
           <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
-            {key === 'points' ? <span className="pIcon">P</span> : null}{label}
+            {key === 'points' ? <span className="pIcon">P</span> : <span className="navSpacer" aria-hidden="true" />}<span className="navLabel">{label}</span>
           </button>
         ))}
       </nav>
@@ -353,27 +354,36 @@ export default function LiffV2() {
 }
 
 const CSS = `
-.liffv2{max-width:430px;margin:0 auto;padding:20px 16px 110px;background:#FAF8F5;color:#181512;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Noto Sans TC",sans-serif;min-height:100dvh}
-.top{display:flex;justify-content:space-between;align-items:center}.kicker{font-size:11px;letter-spacing:.14em;color:#B36A3C;font-weight:700;margin:0}
-h1{font-size:26px;margin:4px 0}h2{font-size:20px;margin:22px 0 10px}h3{margin:0 0 8px}
-.shop{padding:6px 12px;border-radius:999px;font-weight:700;font-size:14px}.shop.open{background:#E3F2E6;color:#2F7A3E}.shop.closed{background:#FBE7E2;color:#D64533}
+.liffv2{box-sizing:border-box;max-width:430px;margin:0 auto;padding:20px 16px calc(128px + env(safe-area-inset-bottom));background:#FAF8F5;color:#181512;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Noto Sans TC",sans-serif;min-height:100dvh}
+.liffv2 *{box-sizing:border-box}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px}.top>div{min-width:0}.kicker{font-size:11px;letter-spacing:.14em;color:#B36A3C;font-weight:700;margin:0;white-space:nowrap}
+h1{font-size:26px;margin:4px 0;line-height:1.2}h2{font-size:20px;margin:24px 0 10px;line-height:1.25}h3{margin:0 0 8px}
+.shop{flex:none;padding:6px 12px;border-radius:999px;font-weight:700;font-size:14px;white-space:nowrap}.shop.open{background:#E3F2E6;color:#2F7A3E}.shop.closed{background:#FBE7E2;color:#D64533}
 .card{background:#fff;border-radius:20px;padding:16px;margin:10px 0;box-shadow:0 2px 14px rgba(24,21,18,.06)}
-.row{display:flex;justify-content:space-between;align-items:center;gap:12px}.muted{color:#8A7F73;font-size:14px}
-.price{font-size:22px;font-weight:800;color:#B36A3C}.btn{border:0;border-radius:999px;padding:10px 18px;background:#F3EFE9;color:#8F4F27;font-weight:700;font-size:15px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px}.row>*{min-width:0}.muted{color:#8A7F73;font-size:14px;line-height:1.45}
+.product{display:flex;flex-direction:column;gap:4px}.productName{font-size:18px;line-height:1.3}.productDesc{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.productFoot{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:10px}
+.price{font-size:24px;font-weight:800;color:#B36A3C;white-space:nowrap}
+.btn{flex:none;border:0;border-radius:999px;padding:10px 18px;background:#F3EFE9;color:#8F4F27;font-weight:700;font-size:15px;white-space:nowrap}
+.pickBtn{min-width:96px;padding:12px 20px}
 .btn.primary{background:#B36A3C;color:#fff}.btn.big{width:100%;padding:15px;font-size:17px;margin-top:12px}.btn.danger{background:#FBE7E2;color:#D64533}
 .btn:disabled{opacity:.45}.chips{display:flex;flex-wrap:wrap;gap:8px}
-.chip{background:#fff;border:1px solid #ECE5DC;border-radius:999px;padding:8px 14px;font-size:15px}.chip.soldout{color:#B9AEA1;text-decoration:line-through}
+.chip{background:#fff;border:1px solid #ECE5DC;border-radius:999px;padding:8px 14px;font-size:15px;white-space:nowrap;line-height:1.3}.chip.soldout{color:#B9AEA1;text-decoration:line-through}
 .btnChip.sel{background:#B36A3C;color:#fff;border-color:#B36A3C}
-.center{text-align:center}.balance{font-size:56px;font-weight:800;color:#8F4F27}
-.progress{height:10px;background:#F3EFE9;border-radius:999px;overflow:hidden}.progress span{display:block;height:100%;background:#B36A3C;border-radius:999px}
-.plus{color:#2F7A3E}.minus{color:#D64533}.input{width:100%;box-sizing:border-box;padding:14px;border-radius:14px;border:1px solid #ECE5DC;font-size:16px}
-.avatar{border-radius:50%}.loginBtn{margin-left:8px;padding:8px 14px;border:0;border-radius:999px;background:#B36A3C;color:#fff;font-weight:700;font-size:14px}
-.notice{background:#F7ECDF;padding:12px;border-radius:14px}
-.toast{position:fixed;left:50%;bottom:104px;transform:translateX(-50%);background:#181512;color:#fff;padding:12px 18px;border-radius:999px;z-index:30;max-width:88vw;text-align:center}
+.center{text-align:center}.balance{font-size:56px;font-weight:800;color:#8F4F27;line-height:1.1}
+.progress{height:10px;background:#F3EFE9;border-radius:999px;overflow:hidden;margin:10px 0}.progress span{display:block;height:100%;background:#B36A3C;border-radius:999px}
+.plus{color:#2F7A3E;white-space:nowrap}.minus{color:#D64533;white-space:nowrap}.input{width:100%;padding:14px;border-radius:14px;border:1px solid #ECE5DC;font-size:16px}
+.avatar{border-radius:50%}
+.notice{background:#F7ECDF;padding:16px;border-radius:18px;margin:14px 0}.notice p{margin:0;line-height:1.55;font-size:15px}
+.loginBtn{display:block;width:100%;margin-top:12px;padding:13px 18px;border:0;border-radius:999px;background:#B36A3C;color:#fff;font-weight:700;font-size:16px;white-space:nowrap}
+.toast{position:fixed;left:50%;bottom:calc(112px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#181512;color:#fff;padding:12px 18px;border-radius:999px;z-index:30;max-width:88vw;text-align:center}
 .sheetWrap{position:fixed;inset:0;background:rgba(24,21,18,.4);z-index:20;display:flex;align-items:flex-end;justify-content:center}
-.sheet{background:#FAF8F5;width:100%;max-width:430px;border-radius:26px 26px 0 0;padding:22px 18px calc(22px + env(safe-area-inset-bottom))}
-.nav{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(12px + env(safe-area-inset-bottom));width:min(430px,calc(100vw - 24px));display:flex;background:rgba(255,255,255,.92);backdrop-filter:blur(16px);border-radius:999px;padding:6px;box-shadow:0 8px 30px rgba(24,21,18,.14);z-index:25}
-.nav button{flex:1;border:0;background:transparent;padding:10px 2px;border-radius:999px;font-size:13px;font-weight:600;color:#8A7F73;display:flex;flex-direction:column;align-items:center;gap:2px}
+.sheet{background:#FAF8F5;width:100%;max-width:430px;border-radius:26px 26px 0 0;padding:22px 18px calc(22px + env(safe-area-inset-bottom));max-height:88dvh;overflow-y:auto}
+.nav{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(12px + env(safe-area-inset-bottom));width:min(430px,calc(100vw - 24px));display:flex;background:rgba(255,255,255,.94);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-radius:999px;padding:6px;box-shadow:0 8px 30px rgba(24,21,18,.14);z-index:25}
+.nav button{flex:1 1 0;min-width:0;height:56px;border:0;background:transparent;padding:6px 2px;border-radius:999px;font-size:13px;font-weight:600;color:#8A7F73;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px}
 .nav button.active{background:#B36A3C;color:#fff}
-.pIcon{width:20px;height:20px;border:2px solid currentColor;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:800}
+.navLabel{white-space:nowrap;line-height:1.1}
+.navSpacer{width:20px;height:20px;flex:none}
+.pIcon{width:20px;height:20px;flex:none;border:2px solid currentColor;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:800;line-height:1}
+@media (max-width:380px){.nav button{font-size:12px}.productDesc{font-size:13px}}
 `;
