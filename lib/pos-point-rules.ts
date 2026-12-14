@@ -19,6 +19,8 @@ export type PointChannelRules = {
 export type PosPointRules = {
   online: PointChannelRules;
   pos: PointChannelRules;
+  // 會員中心填補個人資料一次性回饋點數（後台可調，預設 20，0=關閉）
+  profileRewardPoints: number;
 };
 
 export type ResolvedPosPointMultiplier = {
@@ -50,10 +52,18 @@ function channelDefaults(channel: 'online' | 'pos'): PointChannelRules {
   };
 }
 
+export const DEFAULT_PROFILE_REWARD_POINTS = 20;
 export const DEFAULT_POS_POINT_RULES: PosPointRules = {
   online: channelDefaults('online'),
   pos: channelDefaults('pos'),
+  profileRewardPoints: DEFAULT_PROFILE_REWARD_POINTS,
 };
+
+export function parseProfileRewardPoints(value: unknown): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return DEFAULT_PROFILE_REWARD_POINTS;
+  return Math.min(1000, Math.max(0, Math.floor(n)));
+}
 
 function asRecord(value: unknown, label: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label}設定格式錯誤`);
@@ -118,11 +128,12 @@ export function parsePosPointRules(value: unknown): PosPointRules {
   // Backward compatibility: old records were POS-only. Preserve them for POS,
   // while giving online orders their own configurable default channel.
   if (!root.online || !root.pos) {
-    return { online: DEFAULT_POS_POINT_RULES.online, pos: parseChannel(value, '現場 POS') };
+    return { online: DEFAULT_POS_POINT_RULES.online, pos: parseChannel(value, '現場 POS'), profileRewardPoints: parseProfileRewardPoints(root.profileRewardPoints) };
   }
   return {
     online: parseChannel(root.online, '網頁訂購'),
     pos: parseChannel(root.pos, '現場 POS'),
+    profileRewardPoints: parseProfileRewardPoints(root.profileRewardPoints),
   };
 }
 

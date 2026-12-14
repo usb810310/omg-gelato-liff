@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { adminDatabaseRef } from '@/lib/firebase-admin';
 import { isOrderTerminal } from '@/lib/order-status';
-import { DEFAULT_POS_POINT_RULES, parsePosPointRules, resolvePosPointMultiplier } from '@/lib/pos-point-rules';
+import { DEFAULT_POS_POINT_RULES, parsePosPointRules, parseProfileRewardPoints, resolvePosPointMultiplier } from '@/lib/pos-point-rules';
 import { isMemberRewardType, MEMBER_REWARD_OPTIONS, type MemberRewardType } from '@/lib/member-rewards';
 
 // 每件商品回饋點數（店主 2026-12-14 定案）：獨享杯 10 點、雙重奏 12 點、
@@ -21,7 +21,7 @@ export const POINTS_ACTIVATED_AT = Date.parse('2026-11-11T04:27:02.000Z');
 export type LineMember = { userId: string; displayName: string; pictureUrl?: string };
 export type MemberPointEntry = {
   delta: number;
-  type: 'pos_purchase' | 'order_reward' | 'legacy_line_reward_migration' | 'order_reward_reversal' | 'reward_redemption';
+  type: 'pos_purchase' | 'order_reward' | 'legacy_line_reward_migration' | 'order_reward_reversal' | 'reward_redemption' | 'profile_completion';
   sourceLabel: string;
   createdAt: number;
   orderNo?: string;
@@ -751,4 +751,44 @@ export async function redeemMemberRewardQrClaim(token: string, staffUid: string,
   const voucher = account.rewardVouchers?.[claim.voucherId];
   if (!voucher || voucher.status !== 'redeemed') throw new MemberRewardError('兌換券核銷狀態不明，請勿重複交付商品並重新查詢', 503);
   return { voucher: { id: voucher.id, rewardType: voucher.rewardType, title: voucher.title, pointsCost: voucher.pointsCost, status: voucher.status, issuedAt: voucher.issuedAt, redeemedAt: voucher.redeemedAt }, alreadyProcessed };
+}
+
+
+// 會員中心填補個人資料一次性回饋：冪等 entryId 固定，同一會員只入帳一次，
+// 重送/連點回 alreadyProcessed。點數後台可調（posPointSettings/current.profileRewardPoints，預設 20）。
+export async function awardProfileCompletionPoints(userId: string) {
+  const settings = (await adminDatabaseRef('posPointSettings/current').get()).val() as Record<string, unknown> | null;
+  const points = parseProfileRewardPoints(settings?.profileRewardPoints);
+  const entryId = `profile_${createHash('sha256').update(userId).digest('hex').slice(0, 24)}`;
+  const path = `memberPoints/${encodeURIComponent(memberKey(userId))}`;
+  let alreadyProcessed = false;
+  let awardedPoints = points;
+  const result = await adminDatabaseRef(path).transaction((current) => {
+    alreadyProcessed = false;
+    const account = (current || { balance: 0, entries: {} }) as MemberPointsAccount;
+    const entries = account.entries || {};
+    if (entries[entryId]) {
+      alreadyProcessed = true;
+      awardedPoints = Number(entries[entryId].delta || 0);
+      return account;
+    }
+    if (points <= 0) { awardedPoints = 0; return account; }
+    const entry: MemberPointEntry = {
+      delta: points,
+      type: 'profile_completion',
+      sourceLabel: '填補個人資料回饋',
+      createdAt: Date.now(),
+      channel: 'member',
+      idempotencyKey: entryId,
+    };
+    return { ...account, balance: Math.max(0, Number(account.balance || 0)) + points, updatedAt: Date.now(), entries: { ...entries, [entryId]: entry } };
+  });
+  if (!result.committed) throw new Error('會員點數正在被其他交易更新，請重新操作一次');
+  const account = result.snapshot.val() as MemberPointsAccount;
+  return { points: awardedPoints, balance: Math.max(0, Number(account?.balance || 0)), alreadyProcessed };
+}
+
+export async function getProfileRewardPoints() {
+  const settings = (await adminDatabaseRef('posPointSettings/current').get()).val() as Record<string, unknown> | null;
+  return parseProfileRewardPoints(settings?.profileRewardPoints);
 }

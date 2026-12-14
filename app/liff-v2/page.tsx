@@ -64,7 +64,7 @@ const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = 
 // 並存 sessionStorage，登入回來（redirectUri 不能帶參數，否則與 Callback URL
 // 不符被 LINE 擋）再還原到小卡指定的分頁，還原後清除避免之後開首頁又跳舊分頁。
 const ENTRY_KEY = 'omg-liff-v2-entry';
-const BUILD_MARKER = 'Preview 2026-12-14 回饋點數改版';
+const BUILD_MARKER = 'Preview 2026-12-14 填資料送點數';
 function entryParams(): { params: URLSearchParams; fromUrl: boolean } {
   const params = new URLSearchParams();
   if (typeof window === 'undefined') return { params, fromUrl: false };
@@ -212,6 +212,9 @@ export default function LiffV2() {
   const [closeCountdown, setCloseCountdown] = useState(0);
   const closeTimerRef = useRef<number | null>(null);
   const [wish, setWish] = useState('');
+  const [memberForm, setMemberForm] = useState({ name: '', phone: '', birthday: '', email: '' });
+  const [profileReward, setProfileReward] = useState<{ points: number; claimed: boolean }>({ points: 20, claimed: false });
+  const [savingProfile, setSavingProfile] = useState(false);
   const tokenRef = useRef('');
 
   // 小卡深連結：mount 後、liff.init 前先套用 tab/orderNo（effect 依宣告順序執行）。
@@ -338,6 +341,8 @@ export default function LiffV2() {
         try {
           const r = await postJson('/api/member/profile', { accessToken: tokenRef.current });
           memberNo = String(r.profile?.memberNo || '');
+          setMemberForm({ name: String(r.profile?.name || ''), phone: String(r.profile?.phone || ''), birthday: String(r.profile?.birthday || ''), email: String(r.profile?.email || '') });
+          setProfileReward({ points: Number(r.rewardPoints ?? 20), claimed: Boolean(r.rewardClaimed) });
         } catch { /* 會員編號稍後同步 */ }
         if (cancelled) return;
         setProfile({ ...p, memberNo });
@@ -496,6 +501,18 @@ export default function LiffV2() {
       setWish(''); showToast('許願已送出');
     } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '許願失敗，請稍後再試')); }
     finally { setBusy(false); }
+  };
+  const saveMemberProfile = async () => {
+    if (savingProfile || !tokenRef.current) return;
+    setSavingProfile(true);
+    try {
+      const r = await postJson('/api/member/profile', { accessToken: tokenRef.current, action: 'save', ...memberForm });
+      setProfileReward({ points: Number(r.rewardPoints ?? profileReward.points), claimed: Boolean(r.rewardClaimed) });
+      if (r.reward && !r.reward.alreadyProcessed && r.reward.points > 0) showToast(`個人資料已完成，回饋 ${r.reward.points} 點已入帳`);
+      else showToast('個人資料已儲存');
+      void refreshMember();
+    } catch (e) { showToast(e instanceof Error ? e.message : '儲存失敗，請稍後再試'); }
+    finally { setSavingProfile(false); }
   };
 
   const displayOrders = highlightOrderNo
@@ -726,6 +743,17 @@ export default function LiffV2() {
             <p className="muted">{profile?.memberNo ? `會員編號 ${profile.memberNo}` : ''}</p>
             <p><strong>{balance} 點</strong>・兌換券 {vouchers.length} 張・訂單 {orders.length} 筆</p>
           </article>
+          <h2>個人資料</h2>
+          <article className="card">
+            {profileReward.claimed
+              ? <p className="muted">個人資料已完成，回饋點數已領取。</p>
+              : <p className="muted">填補完成送 {profileReward.points} 點，還差：{[!memberForm.name && '姓名', !/^09\d{8}$/.test(memberForm.phone.replace(/[\s-]/g, '')) && '手機', !memberForm.birthday && '生日'].filter(Boolean).join('、') || '填完按儲存領取'}</p>}
+            <label className="fieldLabel">姓名<input className="input" value={memberForm.name} maxLength={40} placeholder="請輸入姓名" onChange={(e) => setMemberForm((f) => ({ ...f, name: e.target.value }))} /></label>
+            <label className="fieldLabel">手機<input className="input" value={memberForm.phone} inputMode="tel" maxLength={20} placeholder="09xxxxxxxx" onChange={(e) => setMemberForm((f) => ({ ...f, phone: e.target.value }))} /></label>
+            <label className="fieldLabel">生日<input className="input" type="date" value={memberForm.birthday} onChange={(e) => setMemberForm((f) => ({ ...f, birthday: e.target.value }))} /></label>
+            <label className="fieldLabel">Email（選填）<input className="input" type="email" value={memberForm.email} maxLength={120} placeholder="選填" onChange={(e) => setMemberForm((f) => ({ ...f, email: e.target.value }))} /></label>
+            <button className="btn primary big" disabled={savingProfile || !profile} onClick={() => void saveMemberProfile()}>{savingProfile ? '儲存中…' : profileReward.claimed ? '儲存個人資料' : `儲存並領取 ${profileReward.points} 點`}</button>
+          </article>
         </section>
       )}
 
@@ -801,7 +829,7 @@ h1{font-size:34px;margin:8px 0 6px;line-height:1.2;letter-spacing:-.01em}h2{font
 .progress{height:12px;background:rgba(255,255,255,.35);border-radius:999px;overflow:hidden;margin:14px 0 12px}.progress span{display:block;height:100%;background:#fff;border-radius:999px;transition:width .4s ease}
 .pointsHint{margin:0;font-size:15px;line-height:1.55}.pointsSubHint{margin:6px 0 0;font-size:13px;opacity:.75;white-space:nowrap}
 .qrCard{padding:26px 18px}.qrCard img{max-width:100%;height:auto}
-.plus{color:#248A3D;white-space:nowrap}.minus{color:#D70015;white-space:nowrap}.input{width:100%;padding:14px;border-radius:16px;border:1px solid #D2D2D7;font-size:16px;background:#fff}
+.plus{color:#248A3D;white-space:nowrap}.minus{color:#D70015;white-space:nowrap}.fieldLabel{display:block;margin:12px 0;font-weight:600}.fieldLabel .input{margin-top:6px;font-weight:400}.input{width:100%;padding:14px;border-radius:16px;border:1px solid #D2D2D7;font-size:16px;background:#fff}
 .avatar{border-radius:50%}
 .notice{background:#F5F5F7;padding:16px;border-radius:20px;margin:0 0 16px}.notice p{margin:0;line-height:1.55;font-size:15px}
 .loginBtn{display:block;width:100%;margin-top:12px;padding:13px 18px;border:0;border-radius:999px;background:#0071E3;color:#fff;font-weight:700;font-size:16px;white-space:nowrap;cursor:pointer}
