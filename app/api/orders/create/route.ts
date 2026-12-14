@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getLineMember } from '@/lib/member-points';
-import { firebaseGet, firebasePost, reservePickupCode } from '@/lib/firebase-server';
+import { firebaseClaim, firebaseDelete, firebaseGet, firebasePost, firebasePut, reservePickupCode } from '@/lib/firebase-server';
 import { validatePickupSlot, type BusinessHours } from '@/lib/business-hours';
 import { buildOrderCard, pushLineMessage } from '@/lib/line-notify';
 
@@ -50,8 +50,39 @@ export async function POST(request: Request) {
     }
     const items = safeItems(order.items);
     const total = items.reduce((sum, item) => sum + item.price * item.qty, 0);
-    const orderNo = `WEB-${Date.now().toString(36).slice(-7).toUpperCase()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
-    const pickupNo = await reservePickupCode(dateKey());
+    // 冪等：同一購物車重送（連點/網路重試）只建一單，回傳原訂單。
+    const idempotencyKey = text(body?.idempotencyKey, 80);
+    const idemPath = /^[A-Za-z0-9-]{16,80}$/.test(idempotencyKey) ? `orderIdempotency/${idempotencyKey}` : '';
+    if (idemPath) {
+      type Idem = { status: string; orderNo?: string; pickupNo?: string; orderId?: string | null };
+      const claim = await firebaseClaim<Idem>(idemPath, { status: 'processing' });
+      if (!claim.committed) {
+        // 已有同一鍵：等首單完成後回原訂單，不重複建單/推播
+        for (let i = 0; i < 16; i += 1) {
+          const existing = await firebaseGet<Idem | null>(idemPath).catch(() => null);
+          if (existing?.status === 'completed' && existing.orderNo) {
+            return NextResponse.json({ success: true, duplicate: true, orderNo: existing.orderNo, pickupNo: existing.pickupNo || '', orderId: existing.orderId || null });
+          }
+          if (!existing) break; // 首單失敗已釋放佔位，往下正常建單
+          await new Promise((resolve) => setTimeout(resolve, 500));
+        }
+        const again = await firebaseGet<Idem | null>(idemPath).catch(() => null);
+        if (again?.status === 'processing') {
+          return NextResponse.json({ success: false, error: '訂單正在送出，請稍候勿重新下單' }, { status: 409 });
+        }
+        if (again?.status === 'completed' && again.orderNo) {
+          return NextResponse.json({ success: true, duplicate: true, orderNo: again.orderNo, pickupNo: again.pickupNo || '', orderId: again.orderId || null });
+        }
+        const reclaim = await firebaseClaim<Idem>(idemPath, { status: 'processing' });
+        if (!reclaim.committed) {
+          return NextResponse.json({ success: false, error: '訂單正在送出，請稍候勿重新下單' }, { status: 409 });
+        }
+      }
+    }
+    let orderNo = ''; let pickupNo = ''; let paymentLabel = '現場付款'; let result: { name?: string } | null = null;
+    try {
+    orderNo = `WEB-${Date.now().toString(36).slice(-7).toUpperCase()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
+    pickupNo = await reservePickupCode(dateKey());
     const orderData = {
       orderNo, channel: 'online', pickupNo, pickupNumber: pickupNo, pickupCode: pickupNo,
       pickupDate, pickupTime,
@@ -60,11 +91,17 @@ export async function POST(request: Request) {
       payment: text(order.payment, 30) === 'LINE Pay' ? 'LINE Pay' : '現場付款', paymentStatus: 'unpaid',
       paymentMethod: text(order.paymentMethod, 40) === 'ONSITE_LINEPAY' ? 'ONSITE_LINEPAY' : 'ONSITE_CASH',
       paymentNote: text(order.paymentNote, 80), remark: text(order.remark, 240), pickupRemark: text(order.pickupRemark, 240),
-      customerNote: text(order.customerNote, 120), source: member ? 'LIFF' : 'WEB_GUEST', status: 'waiting_accept', voided: false,
+      customerNote: text(order.customerNote, 120), idempotencyKey: idemPath ? idempotencyKey : null, source: member ? 'LIFF' : 'WEB_GUEST', status: 'waiting_accept', voided: false,
       memberNo: text(order.memberNo, 40) || null, memberKey: text(order.memberKey, 120) || null, phone: text(order.phone, 30) || null,
       memberType: member ? 'line' : 'guest', pointsAwardStatus: member ? 'pending' : 'disabled', createdAt: new Date().toISOString(),
     };
-    const result = await firebasePost<{ name?: string }>('orders', orderData);
+    paymentLabel = orderData.payment;
+    result = await firebasePost<{ name?: string }>('orders', orderData);
+    if (idemPath) await firebasePut(idemPath, { status: 'completed', orderNo, pickupNo, orderId: result?.name || null, completedAt: new Date().toISOString() }).catch(() => null);
+    } catch (createError) {
+      if (idemPath) await firebaseDelete(idemPath).catch(() => null); // 建單失敗釋放冪等鍵，客人可重試
+      throw createError;
+    }
     if (member?.userId) {
       // 下單成功小卡推播，失敗不擋訂單
       try {
@@ -72,7 +109,7 @@ export async function POST(request: Request) {
           orderNo, pickupNo, total, items,
           title: '成功送出訂單',
           subtitle: pickupTime ? `${pickupLabel(pickupDate, pickupTime)} 取餐` : undefined,
-          paymentHint: orderData.payment === 'LINE Pay' ? '請完成 LINE Pay 付款' : '到店現場付款，付款完成後集點',
+          paymentHint: paymentLabel === 'LINE Pay' ? '請完成 LINE Pay 付款' : '到店現場付款，付款完成後集點',
         }));
       } catch (e) { console.error('LINE 小卡推播失敗', e); }
     }

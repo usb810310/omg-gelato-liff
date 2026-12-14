@@ -33,3 +33,13 @@ export async function reservePickupCode(dateKey: string) {
   }
   throw new Error('今日可用取餐號碼不足');
 }
+
+export async function firebaseDelete(path: string) {
+  await adminDatabaseRef(path).remove();
+}
+
+// 冪等鍵佔位：只有第一個請求 committed，其餘拿到既有值（processing/completed）。
+export async function firebaseClaim<T>(path: string, value: T) {
+  const result = await adminDatabaseRef(path).transaction(current => current || value);
+  return { committed: result.committed, value: result.snapshot.val() as T };
+}

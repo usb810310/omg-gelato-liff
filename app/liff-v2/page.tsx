@@ -64,7 +64,7 @@ const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = 
 // 並存 sessionStorage，登入回來（redirectUri 不能帶參數，否則與 Callback URL
 // 不符被 LINE 擋）再還原到小卡指定的分頁，還原後清除避免之後開首頁又跳舊分頁。
 const ENTRY_KEY = 'omg-liff-v2-entry';
-const BUILD_MARKER = 'Preview 2026-12-14 小卡按鈕修正 v2';
+const BUILD_MARKER = 'Preview 2026-12-14 下單防重複送出';
 function entryParams(): { params: URLSearchParams; fromUrl: boolean } {
   const params = new URLSearchParams();
   if (typeof window === 'undefined') return { params, fromUrl: false };
@@ -203,6 +203,9 @@ export default function LiffV2() {
   const [qr, setQr] = useState<{ dataUrl: string; expiresAt: number } | null>(null);
   const [now, setNow] = useState(Date.now());
   const [busy, setBusy] = useState(false);
+  const [submitting, setSubmitting] = useState(false); // 下單送出中：鎖按鈕與購物車，防連點重複下單
+  const submittingRef = useRef(false);
+  const idempotencyRef = useRef<{ signature: string; key: string }>({ signature: '', key: '' });
   const [needsLogin, setNeedsLogin] = useState(false);
   const [toast, setToast] = useState('');
   const [orderSuccess, setOrderSuccess] = useState<{ pickupNo: string; pickupLabel: string; points: number; inClient: boolean } | null>(null);
@@ -411,14 +414,20 @@ export default function LiffV2() {
   };
 
   const submitOrder = async () => {
-    if (!cart.length || busy) return;
+    if (!cart.length || busy || submittingRef.current) return; // ref 同步擋連點，state 更新前也有效
     if (!pickupSlot) { showToast('請先選擇取餐時間'); return; }
     if (payMethod === 'linepay' && !profile) { showToast('LINE Pay 需先登入 LINE'); return; }
-    setBusy(true);
+    submittingRef.current = true; setSubmitting(true); setBusy(true);
+    // 同一購物車內容重用同一冪等鍵：失敗重試/網路重送後端只建一單；內容變了才換新鍵
+    const signature = JSON.stringify({ cart, pickupDateKey, pickupSlot, payMethod, note: customerNote.trim() });
+    if (idempotencyRef.current.signature !== signature) {
+      idempotencyRef.current = { signature, key: window.crypto.randomUUID() };
+    }
     try {
       const useLinePay = payMethod === 'linepay' && linePayEnabled;
       const r = await postJson('/api/orders/create', {
         accessToken: tokenRef.current,
+        idempotencyKey: idempotencyRef.current.key,
         order: {
           source: profile ? 'LIFF' : 'WEB_GUEST',
           userId: profile?.userId || null,
@@ -433,6 +442,7 @@ export default function LiffV2() {
           items: cart.map((i) => ({ name: i.name, qty: i.qty, flavorDisplay: i.flavors.join(' + ') })),
         },
       });
+      idempotencyRef.current = { signature: '', key: '' };
       setCart([]); setCustomerNote('');
       if (useLinePay && r.orderNo) {
         showToast(`訂單已送出，取餐號 ${r.pickupNo || ''}，前往 LINE Pay 付款…`);
@@ -442,8 +452,8 @@ export default function LiffV2() {
         showOrderSuccess(String(r.pickupNo || ''), pickupLabel, cartPoints);
         void refreshMember();
       }
-    } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '下單失敗，請稍後再試')); }
-    finally { setBusy(false); }
+    } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '下單失敗，購物車還在，請再按一次送出')); }
+    finally { submittingRef.current = false; setSubmitting(false); setBusy(false); }
   };
 
   const showVoucherQr = async (voucherId: string) => {
@@ -510,6 +520,15 @@ export default function LiffV2() {
       </header>
       {status && <div className="notice"><p>{status}</p>{needsLogin && <button className="loginBtn" onClick={manualLogin}>使用 LINE 登入</button>}</div>}
       {toast && <div className="toast">{toast}</div>}
+      {submitting && (
+        <div className="submittingWrap" role="alertdialog" aria-live="assertive" aria-label="訂單正在送出">
+          <div className="submittingCard">
+            <span className="spinner" aria-hidden="true" />
+            <p className="submittingTitle">正在送出，請稍候</p>
+            <p className="muted">勿重新下單，購物車暫時不能修改</p>
+          </div>
+        </div>
+      )}
       {orderSuccess && (
         <div className="sheetWrap" role="dialog" aria-label="訂單送出成功">
           <div className="sheet successSheet">
@@ -550,7 +569,7 @@ export default function LiffV2() {
               <strong className="productName">{p.name}</strong>
               <p className="muted productDesc">{p.desc}{p.points > 0 ? `・集 ${p.points} 點` : '・不集點'}</p>
               <span className="price">${p.price}</span>
-              <button className="btn primary cardBtn" onClick={() => { setPicking(p); setPicked([]); }}>選口味</button>
+              <button className="btn primary cardBtn" disabled={submitting} onClick={() => { setPicking(p); setPicked([]); }}>選口味</button>
             </article>
           ))}
           </div>
@@ -564,7 +583,7 @@ export default function LiffV2() {
                 {(['today', 'tomorrow'] as PickupDay[]).map((day) => {
                   const available = pickupDayAvailable(hours, day, new Date(now));
                   return (
-                    <button key={day} type="button" disabled={!available}
+                    <button key={day} type="button" disabled={!available || submitting}
                       className={`pickupTab ${pickupDay === day ? 'sel' : ''}`}
                       onClick={() => { setPickupDay(day); setPickupSlot(''); }}>
                       {day === 'today' ? '今天' : '明天'}{available ? '' : '・無可選時段'}
@@ -574,11 +593,11 @@ export default function LiffV2() {
               </div>
               <div className="slotGrid">
                 {pickupDay === 'today' && immediateAvailable && (
-                  <button type="button" className={`slot immediate ${pickupSlot === 'immediate' ? 'sel' : ''}`}
+                  <button type="button" disabled={submitting} className={`slot immediate ${pickupSlot === 'immediate' ? 'sel' : ''}`}
                     onClick={() => setPickupSlot('immediate')}>⚡ 立即取餐</button>
                 )}
                 {slots.map(({ slot, disabled }) => (
-                  <button key={slot} type="button" disabled={disabled}
+                  <button key={slot} type="button" disabled={disabled || submitting}
                     className={`slot ${pickupSlot === slot ? 'sel' : ''}`}
                     onClick={() => setPickupSlot(slot)}>{slot}</button>
                 ))}
@@ -587,20 +606,21 @@ export default function LiffV2() {
               <p className="muted">{pickupLabel ? `已選：${pickupLabel}取餐` : '請點選上方時段'}</p>
               <h3 style={{ marginTop: 18 }}>付款方式</h3>
               <div className="payOptions">
-                <button type="button" className={`payOption ${payMethod === 'onsite' ? 'sel' : ''}`} onClick={() => setPayMethod('onsite')}>
+                <button type="button" disabled={submitting} className={`payOption ${payMethod === 'onsite' ? 'sel' : ''}`} onClick={() => setPayMethod('onsite')}>
                   <strong>現場付款</strong><span>到店取餐時付款</span>
                 </button>
-                <button type="button" disabled={!linePayEnabled || !profile}
+                <button type="button" disabled={!linePayEnabled || !profile || submitting}
                   className={`payOption ${payMethod === 'linepay' ? 'sel' : ''}`} onClick={() => setPayMethod('linepay')}>
                   <strong>LINE Pay</strong>
                   <span>{linePayEnabled === null ? '確認中…' : !linePayEnabled ? '線上付款暫停，請現場付款' : !profile ? '需先登入 LINE' : '線上付款，成功後自動集點'}</span>
                 </button>
               </div>
-              <input className="input" style={{ marginTop: 12 }} value={customerNote} maxLength={120}
+              <input className="input" style={{ marginTop: 12 }} value={customerNote} maxLength={120} disabled={submitting}
                 onChange={(e) => setCustomerNote(e.target.value)} placeholder="給店家的備註（選填）" />
               <p className="muted">{payMethod === 'linepay' && linePayEnabled ? 'LINE Pay 付款成功後' : '現場付款完成後'}{cartPoints > 0 ? `集 ${cartPoints} 點` : '不集點'}</p>
-              <button className="btn primary big" disabled={busy || !pickupSlot} onClick={submitOrder}>
-                {pickupSlot ? `送出訂單・${pickupLabel}取餐・$${cartTotal}` : '請先選擇取餐時間'}</button>
+              <button className="btn primary big submitBtn" disabled={busy || submitting || !pickupSlot} onClick={submitOrder} aria-live="polite">
+                {submitting ? <><span className="spinner small" aria-hidden="true" />正在送出，請稍候，勿重新下單</>
+                  : pickupSlot ? `送出訂單・${pickupLabel}取餐・$${cartTotal}` : '請先選擇取餐時間'}</button>
             </article>
           )}
         </section>
@@ -793,6 +813,13 @@ h1{font-size:34px;margin:8px 0 6px;line-height:1.2;letter-spacing:-.01em}h2{font
 .loginBtn{display:block;width:100%;margin-top:12px;padding:13px 18px;border:0;border-radius:999px;background:#0071E3;color:#fff;font-weight:700;font-size:16px;white-space:nowrap;cursor:pointer}
 .toast{position:fixed;left:50%;bottom:calc(118px + env(safe-area-inset-bottom));transform:translateX(-50%);background:rgba(29,29,31,.92);color:#fff;padding:12px 18px;border-radius:999px;z-index:30;max-width:88vw;text-align:center}
 .sheetWrap{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:60;display:flex;align-items:flex-end;justify-content:center}
+.submittingWrap{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:80;display:flex;align-items:center;justify-content:center;padding:24px}
+.submittingCard{background:#fff;border-radius:24px;padding:28px 24px;text-align:center;max-width:320px;width:100%;box-shadow:0 16px 40px rgba(0,0,0,.22)}
+.submittingCard p{margin:6px 0 0}.submittingTitle{font-size:19px;font-weight:800;color:#1D1D1F}
+.spinner{display:inline-block;width:34px;height:34px;border-radius:50%;border:4px solid #E8E8ED;border-top-color:#0071E3;animation:omgSpin .8s linear infinite}
+.spinner.small{width:18px;height:18px;border-width:3px;border-color:rgba(255,255,255,.4);border-top-color:#fff;vertical-align:-3px;margin-right:8px}
+@keyframes omgSpin{to{transform:rotate(360deg)}}
+.submitBtn:disabled{opacity:.75}
 .sheet{background:#F5F5F7;width:100%;max-width:430px;border-radius:28px 28px 0 0;padding:14px 18px 0;max-height:88dvh;display:flex;flex-direction:column;box-shadow:0 -12px 40px rgba(0,0,0,.18)}
 .sheetHandle{width:40px;height:5px;border-radius:999px;background:#C7C7CC;margin:2px auto 14px;flex:none}
 .sheet h2{margin-top:0}
