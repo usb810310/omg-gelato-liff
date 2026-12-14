@@ -377,6 +377,7 @@ export default function LiffV2() {
         </div>
       )}
 
+      <div style={{ textAlign: 'center', color: '#B8AA99', fontSize: 11, marginTop: 28 }}>Preview · LIFF SDK {typeof liff.getVersion === 'function' ? liff.getVersion() : '2.32.1'}</div>
       <nav className="nav">
         {([['home', '首頁'], ['points', '點數兌換'], ['qr', '付款碼'], ['service', '服務'], ['member', '會員中心']] as [Tab, string][]).map(([key, label]) => (
           <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
