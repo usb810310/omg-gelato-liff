@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { getLineMember } from '@/lib/member-points';
 import { firebaseGet, firebasePost, reservePickupCode } from '@/lib/firebase-server';
 import { validatePickupSlot, type BusinessHours } from '@/lib/business-hours';
-import { orderCreatedText, pushLineTextSafe } from '@/lib/line-notify';
+import { buildOrderCard, pushLineMessage } from '@/lib/line-notify';
 
 export const runtime = 'nodejs';
 const PRICE_TABLE: Record<string, number> = { 'OMG獨享杯': 100, 'OMG雙重奏': 120, 'OMG分享盒': 420 };
@@ -57,7 +57,17 @@ export async function POST(request: Request) {
       memberType: member ? 'line' : 'guest', pointsAwardStatus: member ? 'pending' : 'disabled', createdAt: new Date().toISOString(),
     };
     const result = await firebasePost<{ name?: string }>('orders', orderData);
-    if (member?.userId) await pushLineTextSafe(member.userId, orderCreatedText({ pickupNo, total, pickupDate, pickupTime }));
+    if (member?.userId) {
+      // 下單成功小卡推播，失敗不擋訂單
+      try {
+        await pushLineMessage(member.userId, buildOrderCard({
+          orderNo, pickupNo, total, items,
+          title: '成功送出訂單',
+          subtitle: pickupTime ? `${pickupDate || '今天'} ${pickupTime} 取餐` : undefined,
+          paymentHint: orderData.payment === 'LINE Pay' ? '請完成 LINE Pay 付款' : '到店現場付款，付款完成後集點',
+        }));
+      } catch (e) { console.error('LINE 小卡推播失敗', e); }
+    }
     return NextResponse.json({ success: true, orderNo, pickupNo, orderId: result?.name || null });
   } catch (error) {
     const message = error instanceof Error ? error.message : '建立訂單失敗';

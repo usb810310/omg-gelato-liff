@@ -86,7 +86,13 @@ async function postJson(path: string, body: unknown) {
 }
 
 export default function LiffV2() {
-  const [tab, setTab] = useState<Tab>('points');
+  const [tab, setTab] = useState<Tab>(() => {
+    if (typeof window !== 'undefined') {
+      const q = new URLSearchParams(window.location.search).get('tab');
+      if (q === 'home' || q === 'points' || q === 'qr' || q === 'service' || q === 'member') return q;
+    }
+    return 'points';
+  });
   const [profile, setProfile] = useState<{ userId: string; displayName: string; pictureUrl?: string; memberNo?: string } | null>(null);
   const [status, setStatus] = useState('載入中…');
   const [flavors, setFlavors] = useState<Flavor[]>([]);
