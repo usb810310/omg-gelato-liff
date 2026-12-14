@@ -95,3 +95,10 @@ export function buildOrderCard(order: OrderCardInput) {
 export function buildPaymentSuccessCard(order: OrderCardInput) {
   return buildOrderCard({ ...order, title: '付款成功', subtitle: 'LINE Pay 已完成付款', paymentHint: '到店出示取餐號碼即可取餐' });
 }
+
+export async function pushLineTextSafe(userId: string, text: string) {
+  try { await pushLineMessage(userId, { type: 'text', text }); } catch (e) { console.error('LINE 推播失敗', e); }
+}
+export function orderCancelledText(orderNo?: string | number) {
+  return `訂單 ${orderNo || ''} 已取消，點數如已入帳將自動撤銷。`;
+}
