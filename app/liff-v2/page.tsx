@@ -198,6 +198,9 @@ export default function LiffV2() {
   const [busy, setBusy] = useState(false);
   const [needsLogin, setNeedsLogin] = useState(false);
   const [toast, setToast] = useState('');
+  const [orderSuccess, setOrderSuccess] = useState<{ pickupNo: string; pickupLabel: string; points: number; inClient: boolean } | null>(null);
+  const [closeCountdown, setCloseCountdown] = useState(0);
+  const closeTimerRef = useRef<number | null>(null);
   const [wish, setWish] = useState('');
   const tokenRef = useRef('');
 
@@ -233,6 +236,19 @@ export default function LiffV2() {
   }, [hours, cart.length, pickupDay, slots, immediateAvailable]);
 
   const showToast = (msg: string) => { setToast(msg); window.setTimeout(() => setToast(''), 3200); };
+  const cancelAutoClose = () => { if (closeTimerRef.current) { window.clearInterval(closeTimerRef.current); closeTimerRef.current = null; } setCloseCountdown(0); };
+  const closeToChat = () => { cancelAutoClose(); try { if (liff.isInClient()) liff.closeWindow(); } catch { /* ignore */ } };
+  // 下單成功：短暫顯示成功畫面後自動關閉 LIFF 回聊天室看推播小卡；按「查看訂單」取消自動關閉留在 LIFF。
+  const showOrderSuccess = (pickupNo: string, label: string, points: number) => {
+    const inClient = (() => { try { return liff.isInClient(); } catch { return false; } })();
+    setOrderSuccess({ pickupNo, pickupLabel: label, points, inClient });
+    if (!inClient) return; // 外部瀏覽器留在成功頁
+    let remain = 3; setCloseCountdown(remain);
+    closeTimerRef.current = window.setInterval(() => {
+      remain -= 1; setCloseCountdown(remain);
+      if (remain <= 0) closeToChat();
+    }, 1000);
+  };
 
   const refreshMember = useCallback(async () => {
     const accessToken = tokenRef.current;
@@ -398,8 +414,7 @@ export default function LiffV2() {
         void refreshMember();
         await startLinePay(String(r.orderNo));
       } else {
-        showToast(`下單成功，取餐號 ${r.pickupNo || ''}・${pickupLabel}${cartPoints > 0 ? `，現場付款後集 ${cartPoints} 點` : ''}`);
-        setTab('service');
+        showOrderSuccess(String(r.pickupNo || ''), pickupLabel, cartPoints);
         void refreshMember();
       }
     } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '下單失敗，請稍後再試')); }
@@ -466,6 +481,24 @@ export default function LiffV2() {
       </header>
       {status && <div className="notice"><p>{status}</p>{needsLogin && <button className="loginBtn" onClick={manualLogin}>使用 LINE 登入</button>}</div>}
       {toast && <div className="toast">{toast}</div>}
+      {orderSuccess && (
+        <div className="sheetWrap" role="dialog" aria-label="訂單送出成功">
+          <div className="sheet successSheet">
+            <div className="sheetHandle" />
+            <p className="kicker">ORDER SENT</p>
+            <h2 className="successTitle">成功送出訂單</h2>
+            <p className="muted">取餐號碼</p>
+            <p className="successPickup">{orderSuccess.pickupNo || '—'}</p>
+            <p className="muted">{orderSuccess.pickupLabel}{orderSuccess.points > 0 ? `・現場付款後集 ${orderSuccess.points} 點` : ''}</p>
+            <p className="successHint">{orderSuccess.inClient ? '訂單小卡已傳送到聊天室' : '訂單已送出，可在服務頁查看狀態'}</p>
+            {orderSuccess.inClient && closeCountdown > 0 && <p className="muted">{closeCountdown} 秒後自動回到聊天室看小卡</p>}
+            <div className="sheetFooter">
+              {orderSuccess.inClient && <button className="btn primary big" onClick={closeToChat}>回聊天室看小卡</button>}
+              <button className="btn big sheetCancel" onClick={() => { cancelAutoClose(); setOrderSuccess(null); setTab('service'); }}>查看訂單</button>
+            </div>
+          </div>
+        </div>
+      )}
       {paymentResult && tab === 'service' && (
         <div className="notice"><p>{paymentResult === 'success' ? 'LINE Pay 付款成功，點數已入帳。到店出示取餐號碼即可。'
           : paymentResult === 'cancelled' ? 'LINE Pay 付款已取消，訂單保留，可改現場付款或重新付款。'
@@ -678,7 +711,7 @@ export default function LiffV2() {
         </div>
       )}
 
-      <div style={{ textAlign: 'center', color: '#AEAEB2', fontSize: 11, marginTop: 28 }}>Preview 2026-12-14 四項修正 · LIFF SDK {typeof liff.getVersion === 'function' ? liff.getVersion() : '2.32.1'}</div>
+      <div style={{ textAlign: 'center', color: '#AEAEB2', fontSize: 11, marginTop: 28 }}>Preview 2026-12-14 下單回聊天室 · LIFF SDK {typeof liff.getVersion === 'function' ? liff.getVersion() : '2.32.1'}</div>
       {!picking && <nav className="nav">
         {([['home', '首頁'], ['points', '點數兌換'], ['qr', '付款碼'], ['service', '服務'], ['member', '會員中心']] as [Tab, string][]).map(([key, label]) => (
           <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
@@ -743,6 +776,7 @@ h1{font-size:34px;margin:8px 0 6px;line-height:1.2;letter-spacing:-.01em}h2{font
 .pIcon.pActive{background:#0071E3;border-color:#0071E3;color:#fff}
 .pRing{width:19px;height:19px;border:1.6px solid #fff;border-radius:50%;display:grid;place-items:center;font-size:11px}
 .highlight{outline:3px solid #0071E3;outline-offset:2px}
+.successSheet{text-align:center;padding-top:18px}.successTitle{font-size:28px;margin:8px 0 14px}.successPickup{font-size:64px;font-weight:800;line-height:1.1;margin:4px 0 10px;letter-spacing:-.02em}.successHint{font-size:16px;font-weight:700;color:#248A3D;margin:14px 0 6px}
 .pickupTabs{display:flex;gap:8px;margin:10px 0}.pickupTab{flex:1;padding:13px;border-radius:999px;border:1px solid #D2D2D7;background:#fff;font-size:16px;font-weight:700;cursor:pointer}.pickupTab.sel{background:#0071E3;color:#fff;border-color:#0071E3}.pickupTab:disabled{opacity:.45}
 .slotGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0}.slot{padding:12px 4px;border-radius:14px;border:1px solid #D2D2D7;background:#fff;font-size:15px;font-weight:600;cursor:pointer}.slot.sel{background:#0071E3;color:#fff;border-color:#0071E3}.slot:disabled{opacity:.35;text-decoration:line-through}.slot.immediate{grid-column:1/-1;background:#E3F2E6;border-color:#248A3D;color:#248A3D;font-size:16px}.slot.immediate.sel{background:#248A3D;color:#fff}.slotEmpty{grid-column:1/-1;text-align:center}
 .payOptions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}.payOption{display:flex;flex-direction:column;gap:4px;align-items:flex-start;padding:14px;border-radius:18px;border:1px solid #D2D2D7;background:#fff;cursor:pointer;text-align:left}.payOption strong{font-size:16px}.payOption span{color:#86868B;font-size:13px;line-height:1.4}.payOption.sel{border-color:#0071E3;outline:2px solid #0071E3}.payOption:disabled{opacity:.5}
