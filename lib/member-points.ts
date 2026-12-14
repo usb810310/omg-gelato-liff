@@ -4,7 +4,13 @@ import { isOrderTerminal } from '@/lib/order-status';
 import { DEFAULT_POS_POINT_RULES, parsePosPointRules, resolvePosPointMultiplier } from '@/lib/pos-point-rules';
 import { isMemberRewardType, MEMBER_REWARD_OPTIONS, type MemberRewardType } from '@/lib/member-rewards';
 
-const ELIGIBLE_PRODUCTS = new Set(['OMG獨享杯', 'OMG雙重奏']);
+// 每件商品回饋點數（店主 2026-12-14 定案）：獨享杯 10 點、雙重奏 12 點、
+// 分享盒及其他商品 0 點。倍率活動再乘上此基礎點數（不疊加取最高，見
+// pos-point-rules）。總點數不封頂、不歸零，兌換只扣該券成本、餘額保留。
+export const PRODUCT_BASE_POINTS: Record<string, number> = {
+  'OMG獨享杯': 10,
+  'OMG雙重奏': 12,
+};
 // 門市會員 QR 由 POS 掃描後綁定現場訂單；token 本身短效且只能使用一次。
 export const IN_STORE_MEMBER_QR_ENABLED = true;
 
@@ -89,7 +95,10 @@ function quantityOf(item: PointOrderItem) {
 }
 
 export function calculatePosPoints(items: PointOrderItem[] | undefined) {
-  return (items || []).reduce((total, item) => total + (ELIGIBLE_PRODUCTS.has(normalizeProductName(item.name)) ? quantityOf(item) : 0), 0);
+  return (items || []).reduce(
+    (total, item) => total + (PRODUCT_BASE_POINTS[normalizeProductName(item.name)] || 0) * quantityOf(item),
+    0,
+  );
 }
 
 async function firebaseJson<T>(path: string) {

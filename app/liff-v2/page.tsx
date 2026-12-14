@@ -32,8 +32,8 @@ const AUTO_LOGIN_ORIGINS = new Set([
   'https://omg-gelato-git-feat-liff-v2-five-tab-omg-liff.vercel.app',
 ]);
 const PRODUCTS = [
-  { name: 'OMG獨享杯', price: 100, flavorCount: 1, points: 1, allowDuplicate: false, desc: '任選 1 種口味' },
-  { name: 'OMG雙重奏', price: 120, flavorCount: 2, points: 1, allowDuplicate: true, desc: '任選 2 種口味，可同口味' },
+  { name: 'OMG獨享杯', price: 100, flavorCount: 1, points: 10, allowDuplicate: false, desc: '任選 1 種口味' },
+  { name: 'OMG雙重奏', price: 120, flavorCount: 2, points: 12, allowDuplicate: true, desc: '任選 2 種口味，可同口味' },
   { name: 'OMG分享盒', price: 420, flavorCount: 3, points: 0, allowDuplicate: false, desc: '任選 3 種口味' },
 ] as const;
 
@@ -50,10 +50,10 @@ const STATUS_LABEL: Record<string, string> = {
 
 const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = {
   home: { kicker: 'OMG! ON MY GELATO', title: '今天想吃什麼口味？', desc: '今日口味每日新鮮上架，線上點餐到店取餐。' },
-  points: { kicker: 'POINTS', title: '點數兌換', desc: '獨享杯、雙重奏各集 1 點，分享盒不集點。' },
+  points: { kicker: 'POINTS', title: '點數兌換', desc: '' },
   qr: { kicker: 'PAYMENT CODE', title: '付款碼', desc: '結帳時出示給店員掃描，快速集點。' },
   service: { kicker: 'SERVICE', title: '服務', desc: '訂單狀態、許願池與門市資訊。' },
-  member: { kicker: 'MEMBER CENTER', title: '會員中心', desc: '你的點數、兌換券與集點規則。' },
+  member: { kicker: 'MEMBER CENTER', title: '會員中心', desc: '你的點數與兌換券。' },
 };
 
 
@@ -64,7 +64,7 @@ const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = 
 // 並存 sessionStorage，登入回來（redirectUri 不能帶參數，否則與 Callback URL
 // 不符被 LINE 擋）再還原到小卡指定的分頁，還原後清除避免之後開首頁又跳舊分頁。
 const ENTRY_KEY = 'omg-liff-v2-entry';
-const BUILD_MARKER = 'Preview 2026-12-14 下單防重複送出';
+const BUILD_MARKER = 'Preview 2026-12-14 回饋點數改版';
 function entryParams(): { params: URLSearchParams; fromUrl: boolean } {
   const params = new URLSearchParams();
   if (typeof window === 'undefined') return { params, fromUrl: false };
@@ -234,10 +234,9 @@ export default function LiffV2() {
 
   const shop = useMemo(() => getShopStatus(hours, new Date(now)), [hours, now]);
   const balance = Math.max(0, points?.balance ?? 0);
-  // 點數可累積超過 10 點：每 10 點為一段，進度顯示目前段（餘數/10）。
-  const redeemableSets = Math.floor(balance / 10);
-  const segmentPoints = balance % 10;
-  const segmentFilled = segmentPoints === 0 && balance > 0 ? 10 : segmentPoints;
+  // 總點數一直累積、不封頂不歸零；進度條以 100 點為一循環顯示目前段
+  // （餘數/100），兌換扣點後餘額保留，下方券依各自成本判斷可否兌換。
+  const segmentPoints = balance % 100;
   const cartTotal = cart.reduce((s, i) => s + i.price * i.qty, 0);
   const cartPoints = cart.reduce((s, i) => s + i.points * i.qty, 0);
   // 取餐時段（舊版規則）：今天/明天、30 分鐘、營業時間連動、立即取餐
@@ -515,7 +514,7 @@ export default function LiffV2() {
           <span className={`shop ${shop.isOpen ? 'open' : 'closed'}`}>{shop.isOpen ? '營業中' : '休息中'}</span>
         </div>
         <h1>{tab === 'home' && profile ? `${profile.displayName}，今天想吃什麼？` : PAGE_HEAD[tab].title}</h1>
-        <p className="pageDesc">{PAGE_HEAD[tab].desc}</p>
+        {PAGE_HEAD[tab].desc && <p className="pageDesc">{PAGE_HEAD[tab].desc}</p>}
         <p className="buildMarker">{BUILD_MARKER}</p>
       </header>
       {status && <div className="notice"><p>{status}</p>{needsLogin && <button className="loginBtn" onClick={manualLogin}>使用 LINE 登入</button>}</div>}
@@ -537,7 +536,7 @@ export default function LiffV2() {
             <h2 className="successTitle">成功送出訂單</h2>
             <p className="muted">取餐號碼</p>
             <p className="successPickup">{orderSuccess.pickupNo || '—'}</p>
-            <p className="muted">{orderSuccess.pickupLabel}{orderSuccess.points > 0 ? `・現場付款後集 ${orderSuccess.points} 點` : ''}</p>
+            <p className="muted">{orderSuccess.pickupLabel}{orderSuccess.points > 0 ? `・現場付款後回饋 ${orderSuccess.points} 點` : ''}</p>
             <p className="successHint">{orderSuccess.inClient ? '訂單小卡已傳送到聊天室' : '訂單已送出，可在服務頁查看狀態'}</p>
             {orderSuccess.inClient && closeCountdown > 0 && <p className="muted">{closeCountdown} 秒後自動回到聊天室看小卡</p>}
             <div className="sheetFooter">
@@ -567,7 +566,7 @@ export default function LiffV2() {
             <article key={p.name} className="card product">
               <span className="iconTile" aria-hidden="true">{p.flavorCount === 1 ? '🍨' : p.flavorCount === 2 ? '🍦' : '🎁'}</span>
               <strong className="productName">{p.name}</strong>
-              <p className="muted productDesc">{p.desc}{p.points > 0 ? `・集 ${p.points} 點` : '・不集點'}</p>
+              <p className="muted productDesc">{p.desc}{p.points > 0 ? `・回饋 ${p.points} 點` : ''}</p>
               <span className="price">${p.price}</span>
               <button className="btn primary cardBtn" disabled={submitting} onClick={() => { setPicking(p); setPicked([]); }}>選口味</button>
             </article>
@@ -617,7 +616,7 @@ export default function LiffV2() {
               </div>
               <input className="input" style={{ marginTop: 12 }} value={customerNote} maxLength={120} disabled={submitting}
                 onChange={(e) => setCustomerNote(e.target.value)} placeholder="給店家的備註（選填）" />
-              <p className="muted">{payMethod === 'linepay' && linePayEnabled ? 'LINE Pay 付款成功後' : '現場付款完成後'}{cartPoints > 0 ? `集 ${cartPoints} 點` : '不集點'}</p>
+              <p className="muted">{payMethod === 'linepay' && linePayEnabled ? 'LINE Pay 付款成功後' : '現場付款完成後'}{cartPoints > 0 ? `回饋 ${cartPoints} 點` : ''}</p>
               <button className="btn primary big submitBtn" disabled={busy || submitting || !pickupSlot} onClick={submitOrder} aria-live="polite">
                 {submitting ? <><span className="spinner small" aria-hidden="true" />正在送出，請稍候，勿重新下單</>
                   : pickupSlot ? `送出訂單・${pickupLabel}取餐・$${cartTotal}` : '請先選擇取餐時間'}</button>
@@ -631,19 +630,15 @@ export default function LiffV2() {
           <article className="pointsCard">
             <p className="pointsKicker">MY POINTS</p>
             <div className="balanceRow"><span className="balance">{balance}</span><span className="balanceUnit">點</span></div>
-            <div className="progress" role="img" aria-label={`目前進度 ${segmentFilled} / 10 點`}><span style={{ width: `${segmentFilled * 10}%` }} /></div>
-            <p className="pointsHint">{redeemableSets > 0
-              ? `已可兌換 ${redeemableSets} 次（每 10 點）・目前進度 ${segmentPoints} / 10 點${segmentPoints > 0 ? `，再集 ${10 - segmentPoints} 點多兌換 1 次` : ''}`
-              : `目前進度 ${segmentPoints} / 10 點，再集 ${10 - segmentPoints} 點可兌換好禮`}</p>
-            <p className="pointsSubHint">點數可持續累積，不以 10 點為上限</p>
+            <div className="progress" role="img" aria-label={`目前進度 ${segmentPoints} / 100 點`}><span style={{ width: `${segmentPoints}%` }} /></div>
+            <p className="pointsHint">{`目前進度 ${segmentPoints} / 100 點`}</p>
           </article>
-          <div className="sectionRow"><h2>兌換好禮</h2><span className="sectionNote">兌換後發券至下方</span></div>
+          <h2>兌換好禮</h2>
           <div className="grid2">
           {MEMBER_REWARD_OPTIONS.map((r) => (
             <article key={r.type} className="card product">
               <span className="iconTile" aria-hidden="true">{r.type.includes('duet') ? '🍨' : '🍦'}</span>
               <strong className="productName">{r.title}</strong>
-              <p className="muted productDesc">{r.description}</p>
               <span className="price">{r.pointsCost} 點</span>
               <button className="btn primary cardBtn" disabled={busy || balance < r.pointsCost} onClick={() => redeem(r.type, r.title)}>立即兌換</button>
             </article>
@@ -731,7 +726,6 @@ export default function LiffV2() {
             <p className="muted">{profile?.memberNo ? `會員編號 ${profile.memberNo}` : ''}</p>
             <p><strong>{balance} 點</strong>・兌換券 {vouchers.length} 張・訂單 {orders.length} 筆</p>
           </article>
-          <article className="card"><p>集點規則</p><p className="muted">獨享杯、雙重奏各集 1 點，分享盒不集點。生日與活動倍率不疊加，取較高者。</p></article>
         </section>
       )}
 

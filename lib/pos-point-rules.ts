@@ -126,15 +126,23 @@ export function parsePosPointRules(value: unknown): PosPointRules {
   };
 }
 
+// 倍率不疊加、取最高：一般／活動（期間內）／手動（期間內）三者只取
+// 最大值，絕不相乘。同倍率時手動 > 活動 > 一般（標籤以較具體者為準）。
+// 生日倍率目前後端沒有會員生日資料來源、尚未啟用；日後加入時應併入
+// 下方候選一起取最高，不可與活動倍率相乘。
 export function resolvePosPointMultiplier(rules: PointChannelRules, orderTimestamp: number | null, channelLabel: string): ResolvedPosPointMultiplier {
+  const candidates: ResolvedPosPointMultiplier[] = [
+    { multiplier: rules.standardMultiplier, source: 'standard', label: `${channelLabel}一般倍率 ${rules.standardMultiplier}x` },
+  ];
   if (orderTimestamp !== null && Number.isFinite(orderTimestamp)) {
     const { manualOverride, campaign } = rules;
-    if (manualOverride.enabled && orderTimestamp >= manualOverride.startAt && orderTimestamp < manualOverride.endAt) {
-      return { multiplier: manualOverride.multiplier, source: 'manual', label: `${channelLabel}手動調整 ${manualOverride.multiplier}x：${manualOverride.reason}` };
-    }
     if (campaign.enabled && orderTimestamp >= campaign.startAt && orderTimestamp < campaign.endAt) {
-      return { multiplier: campaign.multiplier, source: 'campaign', label: `${channelLabel}${campaign.name} ${campaign.multiplier}x` };
+      candidates.push({ multiplier: campaign.multiplier, source: 'campaign', label: `${channelLabel}${campaign.name} ${campaign.multiplier}x` });
+    }
+    if (manualOverride.enabled && orderTimestamp >= manualOverride.startAt && orderTimestamp < manualOverride.endAt) {
+      candidates.push({ multiplier: manualOverride.multiplier, source: 'manual', label: `${channelLabel}手動調整 ${manualOverride.multiplier}x：${manualOverride.reason}` });
     }
   }
-  return { multiplier: rules.standardMultiplier, source: 'standard', label: `${channelLabel}一般倍率 ${rules.standardMultiplier}x` };
+  // candidates 依一般→活動→手動排列，>= 讓同倍率時後者（較具體）勝出。
+  return candidates.reduce((best, candidate) => (candidate.multiplier >= best.multiplier ? candidate : best));
 }

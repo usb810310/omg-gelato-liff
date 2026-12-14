@@ -8,7 +8,7 @@ export const runtime = 'nodejs';
  * 線上訂單入點（正式放開）：POS 接單後，現場付款收款並完成取餐
  * （訂單 status=completed）時由 POS server 呼叫；LINE Pay 已付款訂單
  * 也可經此補入。入點規則、倍率、冪等帳本與取消回收都在
- * earnOnlineOrderPointsByUserId：獨享杯/雙重奏各 1 點、分享盒 0 點，
+ * earnOnlineOrderPointsByUserId：獨享杯回饋 10 點、雙重奏回饋 12 點、分享盒 0 點，
  * 同一訂單重複呼叫 alreadyProcessed=true，不重複入點；
  * 未付款（現場付款未完成）會被 orderIsSettled 擋下，防取消刷點。
  */
