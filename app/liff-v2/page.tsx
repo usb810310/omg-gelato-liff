@@ -26,7 +26,7 @@ const LIFF_ID = '2011536222-v4OvTSup';
 const PRODUCTS = [
   { name: 'OMG獨享杯', price: 100, flavorCount: 1, points: 1, allowDuplicate: false, desc: '任選 1 種口味' },
   { name: 'OMG雙重奏', price: 120, flavorCount: 2, points: 1, allowDuplicate: true, desc: '任選 2 種口味，可同口味' },
-  { name: 'OMG分享盒', price: 420, flavorCount: 3, points: 3, allowDuplicate: false, desc: '任選 3 種口味' },
+  { name: 'OMG分享盒', price: 420, flavorCount: 3, points: 0, allowDuplicate: false, desc: '任選 3 種口味' },
 ] as const;
 
 type Tab = 'home' | 'points' | 'qr' | 'service' | 'member';
@@ -42,7 +42,7 @@ const STATUS_LABEL: Record<string, string> = {
 
 const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = {
   home: { kicker: 'OMG! ON MY GELATO', title: '今天想吃什麼口味？', desc: '今日口味每日新鮮上架，線上點餐到店取餐。' },
-  points: { kicker: 'POINTS', title: '點數兌換', desc: '獨享杯、雙重奏各集 1 點，分享盒集 3 點。集滿 10 點，免費送你一杯。' },
+  points: { kicker: 'POINTS', title: '點數兌換', desc: '獨享杯、雙重奏各集 1 點，分享盒不集點。' },
   qr: { kicker: 'PAYMENT CODE', title: '付款碼', desc: '結帳時出示給店員掃描，快速集點。' },
   service: { kicker: 'SERVICE', title: '服務', desc: '訂單狀態、許願池與門市資訊。' },
   member: { kicker: 'MEMBER CENTER', title: '會員中心', desc: '你的點數、兌換券與集點規則。' },
@@ -208,7 +208,7 @@ export default function LiffV2() {
         },
       });
       setCart([]);
-      showToast(`下單成功，取餐號 ${r.pickupNo || ''}，現場付款後集 ${cartPoints} 點`);
+      showToast(`下單成功，取餐號 ${r.pickupNo || ''}${cartPoints > 0 ? `，現場付款後集 ${cartPoints} 點` : ''}`);
       setTab('service');
       void refreshMember();
     } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '下單失敗，請稍後再試')); }
@@ -277,7 +277,7 @@ export default function LiffV2() {
             <article key={p.name} className="card product">
               <span className="iconTile" aria-hidden="true">{p.flavorCount === 1 ? '🍨' : p.flavorCount === 2 ? '🍦' : '🎁'}</span>
               <strong className="productName">{p.name}</strong>
-              <p className="muted productDesc">{p.desc}・集 {p.points} 點</p>
+              <p className="muted productDesc">{p.desc}{p.points > 0 ? `・集 ${p.points} 點` : '・不集點'}</p>
               <span className="price">${p.price}</span>
               <button className="btn primary cardBtn" onClick={() => { setPicking(p); setPicked([]); }}>選口味</button>
             </article>
@@ -288,7 +288,7 @@ export default function LiffV2() {
               <h3>購物車</h3>
               {cart.map((i, idx) => <p key={idx} className="row"><span>{i.name}（{i.flavors.join(' / ')}）×{i.qty}</span><strong>${i.price * i.qty}</strong></p>)}
               <label className="muted">取餐時間 <input type="time" value={pickupTime} onChange={(e) => setPickupTime(e.target.value)} /></label>
-              <p className="muted">現場付款・完成付款後集 {cartPoints} 點</p>
+              <p className="muted">現場付款{cartPoints > 0 ? `・完成付款後集 ${cartPoints} 點` : ''}</p>
               <button className="btn primary big" disabled={busy} onClick={submitOrder}>送出訂單・${cartTotal}</button>
             </article>
           )}
@@ -301,14 +301,14 @@ export default function LiffV2() {
             <p className="pointsKicker">MY POINTS</p>
             <div className="balanceRow"><span className="balance">{balance}</span><span className="balanceUnit">點</span></div>
             <div className="progress"><span style={{ width: `${balance >= 10 ? 100 : (balance % 10) * 10}%` }} /></div>
-            <p className="pointsHint">{balance >= 10 ? '已集滿 10 點，可以免費兌換一杯囉！' : `再集 ${10 - (balance % 10)} 點，免費換一杯`}</p>
+            <p className="pointsHint">{balance >= 10 ? '點數已可兌換好禮' : `再集 ${10 - (balance % 10)} 點可兌換好禮`}</p>
           </article>
           <div className="sectionRow"><h2>兌換好禮</h2><span className="sectionNote">兌換後發券至下方</span></div>
           <div className="grid2">
           {MEMBER_REWARD_OPTIONS.map((r) => (
             <article key={r.type} className="card product">
               <span className="iconTile" aria-hidden="true">{r.type.includes('duet') ? '🍨' : '🍦'}</span>
-              <strong className="productName">{r.title}{r.pointsCost === 10 ? '免費兌換' : ''}</strong>
+              <strong className="productName">{r.title}</strong>
               <p className="muted productDesc">{r.description}</p>
               <span className="price">{r.pointsCost} 點</span>
               <button className="btn primary cardBtn" disabled={busy || balance < r.pointsCost} onClick={() => redeem(r.type, r.title)}>立即兌換</button>
@@ -367,7 +367,7 @@ export default function LiffV2() {
             <p className="muted">{profile?.memberNo ? `會員編號 ${profile.memberNo}` : ''}</p>
             <p><strong>{balance} 點</strong>・兌換券 {vouchers.length} 張・訂單 {orders.length} 筆</p>
           </article>
-          <article className="card"><p>集點規則</p><p className="muted">獨享杯、雙重奏各集 1 點，分享盒集 3 點；10 點換一杯。生日與活動倍率不疊加，取較高者。</p></article>
+          <article className="card"><p>集點規則</p><p className="muted">獨享杯、雙重奏各集 1 點，分享盒不集點。生日與活動倍率不疊加，取較高者。</p></article>
         </section>
       )}
 
@@ -386,7 +386,7 @@ export default function LiffV2() {
         </div>
       )}
 
-      <div style={{ textAlign: 'center', color: '#B8AA99', fontSize: 11, marginTop: 28 }}>Preview 2026-12-14 · LIFF SDK {typeof liff.getVersion === 'function' ? liff.getVersion() : '2.32.1'}</div>
+      <div style={{ textAlign: 'center', color: '#AEAEB2', fontSize: 11, marginTop: 28 }}>Preview 2026-12-14 · LIFF SDK {typeof liff.getVersion === 'function' ? liff.getVersion() : '2.32.1'}</div>
       <nav className="nav">
         {([['home', '首頁'], ['points', '點數兌換'], ['qr', '付款碼'], ['service', '服務'], ['member', '會員中心']] as [Tab, string][]).map(([key, label]) => (
           <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
@@ -399,47 +399,47 @@ export default function LiffV2() {
 }
 
 const CSS = `
-.liffv2{box-sizing:border-box;max-width:430px;margin:0 auto;padding:26px 18px calc(132px + env(safe-area-inset-bottom));background:#FAF8F5;color:#181512;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Noto Sans TC",sans-serif;min-height:100dvh}
+.liffv2{box-sizing:border-box;max-width:430px;margin:0 auto;padding:26px 18px calc(132px + env(safe-area-inset-bottom));background:#F5F5F7;color:#1D1D1F;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Noto Sans TC",sans-serif;min-height:100dvh}
 .liffv2 *{box-sizing:border-box}
 .pageHead{margin-bottom:18px}.pageHeadRow{display:flex;justify-content:space-between;align-items:center;gap:12px}
-.kicker{font-size:13px;letter-spacing:.18em;color:#B36A3C;font-weight:800;margin:0;white-space:nowrap}
+.kicker{font-size:13px;letter-spacing:.18em;color:#0071E3;font-weight:700;margin:0;white-space:nowrap}
 h1{font-size:34px;margin:8px 0 6px;line-height:1.2;letter-spacing:-.01em}h2{font-size:22px;margin:26px 0 12px;line-height:1.25}h3{margin:0 0 8px}
-.pageDesc{color:#8A7F73;font-size:15px;line-height:1.6;margin:0}
-.shop{flex:none;padding:6px 12px;border-radius:999px;font-weight:700;font-size:13px;white-space:nowrap}.shop.open{background:#E3F2E6;color:#2F7A3E}.shop.closed{background:#FBE7E2;color:#D64533}
-.sectionRow{display:flex;justify-content:space-between;align-items:baseline;gap:12px}.sectionRow h2{margin-bottom:12px}.sectionNote{color:#8A7F73;font-size:13px;white-space:nowrap}
-.card{background:#fff;border:1px solid #F0E8DE;border-radius:24px;padding:18px;margin:10px 0;box-shadow:0 4px 20px rgba(179,106,60,.07)}
+.pageDesc{color:#86868B;font-size:15px;line-height:1.6;margin:0}
+.shop{flex:none;padding:6px 12px;border-radius:999px;font-weight:700;font-size:13px;white-space:nowrap}.shop.open{background:#E3F2E6;color:#248A3D}.shop.closed{background:#FFE9E7;color:#D70015}
+.sectionRow{display:flex;justify-content:space-between;align-items:baseline;gap:12px}.sectionRow h2{margin-bottom:12px}.sectionNote{color:#86868B;font-size:13px;white-space:nowrap}
+.card{background:#fff;border:1px solid rgba(0,0,0,.04);border-radius:20px;padding:18px;margin:10px 0;box-shadow:0 2px 12px rgba(0,0,0,.06)}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}.grid2 .card{margin:0}
-.row{display:flex;justify-content:space-between;align-items:center;gap:12px}.row>*{min-width:0}.muted{color:#8A7F73;font-size:14px;line-height:1.5}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px}.row>*{min-width:0}.muted{color:#86868B;font-size:14px;line-height:1.5}
 .product{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
-.iconTile{width:52px;height:52px;border-radius:16px;background:#F7ECDF;display:grid;place-items:center;font-size:27px;margin-bottom:6px}
+.iconTile{width:52px;height:52px;border-radius:16px;background:#F5F5F7;display:grid;place-items:center;font-size:27px;margin-bottom:6px}
 .productName{font-size:17px;line-height:1.35}.productDesc{margin:0}
-.price{font-size:21px;font-weight:800;color:#B36A3C;white-space:nowrap;margin-top:4px}
-.btn{flex:none;border:0;border-radius:999px;padding:10px 18px;background:#F3EFE9;color:#8F4F27;font-weight:700;font-size:15px;white-space:nowrap;cursor:pointer}
-.btn.primary{background:#B36A3C;color:#fff}.btn.big{width:100%;padding:15px;font-size:17px;margin-top:12px}.btn.danger{background:#FBE7E2;color:#D64533}
+.price{font-size:21px;font-weight:800;color:#1D1D1F;white-space:nowrap;margin-top:4px}
+.btn{flex:none;border:0;border-radius:999px;padding:10px 18px;background:#E8E8ED;color:#0071E3;font-weight:700;font-size:15px;white-space:nowrap;cursor:pointer}
+.btn.primary{background:#0071E3;color:#fff}.btn.big{width:100%;padding:15px;font-size:17px;margin-top:12px}.btn.danger{background:#FFE9E7;color:#D70015}
 .cardBtn{width:100%;padding:13px;margin-top:10px;font-size:16px}
 .btn:disabled{opacity:.45}.chips{display:flex;flex-wrap:wrap;gap:8px}
-.chip{background:#fff;border:1px solid #ECE5DC;border-radius:999px;padding:9px 15px;font-size:15px;white-space:nowrap;line-height:1.3}.chip.soldout{color:#B9AEA1;text-decoration:line-through}
-.btnChip.sel{background:#B36A3C;color:#fff;border-color:#B36A3C}
+.chip{background:#fff;border:1px solid #D2D2D7;border-radius:999px;padding:9px 15px;font-size:15px;white-space:nowrap;line-height:1.3}.chip.soldout{color:#AEAEB2;text-decoration:line-through}
+.btnChip.sel{background:#0071E3;color:#fff;border-color:#0071E3}
 .center{text-align:center}
-.pointsCard{background:linear-gradient(135deg,#FF9A1F,#F57C00);border-radius:30px;padding:26px 24px;color:#fff;box-shadow:0 16px 36px rgba(245,124,0,.32);margin:6px 0 4px}
+.pointsCard{background:linear-gradient(135deg,#1D1D1F,#3A3A3C);border-radius:30px;padding:26px 24px;color:#fff;box-shadow:0 16px 36px rgba(0,0,0,.22);margin:6px 0 4px}
 .pointsKicker{letter-spacing:.2em;font-weight:800;font-size:13px;margin:0;opacity:.92}
 .balanceRow{display:flex;align-items:baseline;gap:8px;margin:6px 0 4px}.balance{font-size:72px;font-weight:800;line-height:1.05;letter-spacing:-.02em}.balanceUnit{font-size:20px;font-weight:700}
 .progress{height:12px;background:rgba(255,255,255,.35);border-radius:999px;overflow:hidden;margin:14px 0 12px}.progress span{display:block;height:100%;background:#fff;border-radius:999px;transition:width .4s ease}
 .pointsHint{margin:0;font-size:15px;line-height:1.55}
 .qrCard{padding:26px 18px}.qrCard img{max-width:100%;height:auto}
-.plus{color:#2F7A3E;white-space:nowrap}.minus{color:#D64533;white-space:nowrap}.input{width:100%;padding:14px;border-radius:16px;border:1px solid #ECE5DC;font-size:16px;background:#FAF8F5}
+.plus{color:#248A3D;white-space:nowrap}.minus{color:#D70015;white-space:nowrap}.input{width:100%;padding:14px;border-radius:16px;border:1px solid #D2D2D7;font-size:16px;background:#fff}
 .avatar{border-radius:50%}
-.notice{background:#F7ECDF;padding:16px;border-radius:20px;margin:0 0 16px}.notice p{margin:0;line-height:1.55;font-size:15px}
-.loginBtn{display:block;width:100%;margin-top:12px;padding:13px 18px;border:0;border-radius:999px;background:#B36A3C;color:#fff;font-weight:700;font-size:16px;white-space:nowrap;cursor:pointer}
-.toast{position:fixed;left:50%;bottom:calc(118px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#181512;color:#fff;padding:12px 18px;border-radius:999px;z-index:30;max-width:88vw;text-align:center}
-.sheetWrap{position:fixed;inset:0;background:rgba(24,21,18,.4);z-index:20;display:flex;align-items:flex-end;justify-content:center}
-.sheet{background:#FAF8F5;width:100%;max-width:430px;border-radius:28px 28px 0 0;padding:24px 18px calc(22px + env(safe-area-inset-bottom));max-height:88dvh;overflow-y:auto}
-.nav{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom));width:min(430px,calc(100vw - 28px));display:flex;background:rgba(255,255,255,.96);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1.5px solid #3A332C;border-radius:999px;padding:7px;box-shadow:0 10px 32px rgba(24,21,18,.13);z-index:25}
-.nav button{flex:1 1 0;min-width:0;height:60px;border:0;background:transparent;padding:7px 2px;border-radius:999px;font-size:13px;font-weight:600;color:#181512;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer;transition:background .25s ease}
-.nav button.active{background:#ECECEC;font-weight:800}
+.notice{background:#F5F5F7;padding:16px;border-radius:20px;margin:0 0 16px}.notice p{margin:0;line-height:1.55;font-size:15px}
+.loginBtn{display:block;width:100%;margin-top:12px;padding:13px 18px;border:0;border-radius:999px;background:#0071E3;color:#fff;font-weight:700;font-size:16px;white-space:nowrap;cursor:pointer}
+.toast{position:fixed;left:50%;bottom:calc(118px + env(safe-area-inset-bottom));transform:translateX(-50%);background:rgba(29,29,31,.92);color:#fff;padding:12px 18px;border-radius:999px;z-index:30;max-width:88vw;text-align:center}
+.sheetWrap{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:20;display:flex;align-items:flex-end;justify-content:center}
+.sheet{background:#F5F5F7;width:100%;max-width:430px;border-radius:28px 28px 0 0;padding:24px 18px calc(22px + env(safe-area-inset-bottom));max-height:88dvh;overflow-y:auto}
+.nav{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom));width:min(430px,calc(100vw - 28px));display:flex;background:rgba(255,255,255,.96);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid rgba(0,0,0,.08);border-radius:999px;padding:7px;box-shadow:0 10px 32px rgba(0,0,0,.14);z-index:25}
+.nav button{flex:1 1 0;min-width:0;height:60px;border:0;background:transparent;padding:7px 2px;border-radius:999px;font-size:13px;font-weight:600;color:#6E6E73;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer;transition:background .25s ease}
+.nav button.active{background:#E8E8ED;color:#0071E3;font-weight:700}
 .navLabel{white-space:nowrap;line-height:1.1}
-.pIcon{width:25px;height:25px;flex:none;border:2px solid #181512;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:800;line-height:1;color:#181512}
-.pIcon.pActive{background:#F57C00;border-color:#F57C00;color:#fff}
+.pIcon{width:25px;height:25px;flex:none;border:2px solid #6E6E73;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:800;line-height:1;color:#6E6E73}
+.pIcon.pActive{background:#0071E3;border-color:#0071E3;color:#fff}
 .pRing{width:19px;height:19px;border:1.6px solid #fff;border-radius:50%;display:grid;place-items:center;font-size:11px}
 @media (max-width:380px){.nav button{font-size:12px}h1{font-size:30px}.balance{font-size:60px}}
 `;
