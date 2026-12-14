@@ -23,6 +23,12 @@ const firebaseConfig = {
 };
 
 const LIFF_ID = '2011536222-v4OvTSup';
+// 已註冊 LINE Login Callback URL 的網域：外部瀏覽器也可自動登入。
+// 其他 Preview 網域未註冊，自動登入會被 LINE 回 400，維持訪客瀏覽＋手動按鈕。
+const AUTO_LOGIN_ORIGINS = new Set([
+  'https://omg-gelato-omg-liff.vercel.app',
+  'https://omg-gelato-git-feat-liff-v2-five-tab-omg-liff.vercel.app',
+]);
 const PRODUCTS = [
   { name: 'OMG獨享杯', price: 100, flavorCount: 1, points: 1, allowDuplicate: false, desc: '任選 1 種口味' },
   { name: 'OMG雙重奏', price: 120, flavorCount: 2, points: 1, allowDuplicate: true, desc: '任選 2 種口味，可同口味' },
@@ -137,13 +143,21 @@ export default function LiffV2() {
       try {
         await liff.init({ liffId: LIFF_ID, withLoginOnExternalBrowser: false });
         if (!liff.isLoggedIn()) {
-          // 從 LINE 聊天點連結是外部瀏覽器（非 LIFF 瀏覽器）：自動 liff.login 會帶
-          // redirectUri=目前網址，未註冊 Callback URL 的網域（Preview）會被 LINE 回 400。
-          // LIFF 瀏覽器內才自動登入；外部先以訪客瀏覽，由使用者按鈕手動登入。
-          if (liff.isInClient()) { liff.login({ redirectUri: `${window.location.origin}/liff-v2` }); return; }
+          // 自動登入：LIFF 瀏覽器內一律自動；外部瀏覽器（從 LINE 聊天點連結）
+          // 只有已註冊 Callback URL 的網域才自動，未註冊的 Preview 維持訪客瀏覽，
+          // 避免 LINE 回 400。sessionStorage 防登入失敗/取消時無限跳轉。
+          const canAutoLogin = liff.isInClient() || AUTO_LOGIN_ORIGINS.has(window.location.origin);
+          const lastTry = Number(sessionStorage.getItem('omg-liff-auto-login-at') || 0);
+          if (canAutoLogin && Date.now() - lastTry > 60000) {
+            sessionStorage.setItem('omg-liff-auto-login-at', String(Date.now()));
+            if (!cancelled) setStatus('正在自動登入 LINE…');
+            liff.login({ redirectUri: `${window.location.origin}/liff-v2` });
+            return;
+          }
           if (!cancelled) { setNeedsLogin(true); setStatus('尚未登入 LINE，可先瀏覽今日口味與點餐；點數、付款碼需登入。'); }
           return;
         }
+        sessionStorage.removeItem('omg-liff-auto-login-at');
         tokenRef.current = liff.getAccessToken() || '';
         const p = await liff.getProfile();
         let memberNo = '';
