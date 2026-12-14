@@ -31,10 +31,10 @@ const AUTO_LOGIN_ORIGINS = new Set([
   'https://omg-gelato-omg-liff.vercel.app',
   'https://omg-gelato-git-feat-liff-v2-five-tab-omg-liff.vercel.app',
 ]);
-// 克數標示：分享盒 500g 為店主確認值；獨享杯 100g／雙重奏 120g 為暫定預設，待店主確認後調整。
+// 克數標示（店主截圖確認）：獨享杯 100g ±／雙重奏 140g ±／分享盒 500g ±。
 const PRODUCTS = [
   { name: 'OMG獨享杯', price: 100, grams: 100, flavorCount: 1, points: 10, allowDuplicate: false, desc: '任選 1 種口味', note: '' },
-  { name: 'OMG雙重奏', price: 120, grams: 120, flavorCount: 2, points: 12, allowDuplicate: true, desc: '任選 2 種口味，可同口味', note: '' },
+  { name: 'OMG雙重奏', price: 120, grams: 140, flavorCount: 2, points: 12, allowDuplicate: true, desc: '任選 2 種口味，可同口味', note: '' },
   { name: 'OMG分享盒', price: 420, grams: 500, flavorCount: 3, points: 0, allowDuplicate: false, desc: '任選 3 種口味', note: '大容量分享最划算' },
 ] as const;
 
@@ -65,7 +65,7 @@ const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = 
 // 並存 sessionStorage，登入回來（redirectUri 不能帶參數，否則與 Callback URL
 // 不符被 LINE 擋）再還原到小卡指定的分頁，還原後清除避免之後開首頁又跳舊分頁。
 const ENTRY_KEY = 'omg-liff-v2-entry';
-const BUILD_MARKER = 'Preview 2026-12-14 商品克數標示';
+const BUILD_MARKER = 'Preview 2026-12-14 克數統一 100g ±／140g ±／500g ±';
 function entryParams(): { params: URLSearchParams; fromUrl: boolean } {
   const params = new URLSearchParams();
   if (typeof window === 'undefined') return { params, fromUrl: false };
@@ -584,7 +584,7 @@ export default function LiffV2() {
             <article key={p.name} className="card product">
               <span className="iconTile" aria-hidden="true">{p.flavorCount === 1 ? '🍨' : p.flavorCount === 2 ? '🍦' : '🎁'}</span>
               <strong className="productName">{p.name}</strong>
-              <p className="muted productDesc">{p.desc}・<strong className="grams">{p.grams}g</strong>{p.note ? `・${p.note}` : ''}{p.points > 0 ? `・回饋 ${p.points} 點` : ''}</p>
+              <p className="muted productDesc">{p.desc}・<strong className="grams">{p.grams}g ±</strong>{p.note ? `・${p.note}` : ''}{p.points > 0 ? `・回饋 ${p.points} 點` : ''}</p>
               <span className="price">${p.price}</span>
               <button className="btn primary cardBtn" disabled={submitting} onClick={() => { setPicking(p); setPicked([]); }}>選口味</button>
             </article>
@@ -762,7 +762,7 @@ export default function LiffV2() {
         <div className="sheetWrap" onClick={() => setPicking(null)}>
           <div className="sheet" role="dialog" aria-modal="true" aria-label={`選擇${picking.name}口味`} onClick={(e) => e.stopPropagation()}>
             <div className="sheetHandle" aria-hidden="true" />
-            <h2>{picking.name}</h2><p className="muted"><strong className="grams">{picking.grams}g</strong>・選 {picking.flavorCount} 種口味（已選 {picked.length}）</p>
+            <h2>{picking.name}</h2><p className="muted"><strong className="grams">{picking.grams}g ±</strong>・選 {picking.flavorCount} 種口味（已選 {picked.length}）</p>
             <div className="sheetBody">
               {flavors.length ? (
                 <div className="chips">{flavors.map((f) => (
