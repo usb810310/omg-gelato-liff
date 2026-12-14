@@ -100,7 +100,11 @@ export default function LiffV2() {
   const tokenRef = useRef('');
 
   const shop = useMemo(() => getShopStatus(hours, new Date(now)), [hours, now]);
-  const balance = points?.balance ?? 0;
+  const balance = Math.max(0, points?.balance ?? 0);
+  // 點數可累積超過 10 點：每 10 點為一段，進度顯示目前段（餘數/10）。
+  const redeemableSets = Math.floor(balance / 10);
+  const segmentPoints = balance % 10;
+  const segmentFilled = segmentPoints === 0 && balance > 0 ? 10 : segmentPoints;
   const cartTotal = cart.reduce((s, i) => s + i.price * i.qty, 0);
   const cartPoints = cart.reduce((s, i) => s + i.points * i.qty, 0);
 
@@ -300,8 +304,11 @@ export default function LiffV2() {
           <article className="pointsCard">
             <p className="pointsKicker">MY POINTS</p>
             <div className="balanceRow"><span className="balance">{balance}</span><span className="balanceUnit">點</span></div>
-            <div className="progress"><span style={{ width: `${balance >= 10 ? 100 : (balance % 10) * 10}%` }} /></div>
-            <p className="pointsHint">{balance >= 10 ? '點數已可兌換好禮' : `再集 ${10 - (balance % 10)} 點可兌換好禮`}</p>
+            <div className="progress" role="img" aria-label={`目前進度 ${segmentFilled} / 10 點`}><span style={{ width: `${segmentFilled * 10}%` }} /></div>
+            <p className="pointsHint">{redeemableSets > 0
+              ? `已可兌換 ${redeemableSets} 次（每 10 點）・目前進度 ${segmentPoints} / 10 點${segmentPoints > 0 ? `，再集 ${10 - segmentPoints} 點多兌換 1 次` : ''}`
+              : `目前進度 ${segmentPoints} / 10 點，再集 ${10 - segmentPoints} 點可兌換好禮`}</p>
+            <p className="pointsSubHint">點數可持續累積，不以 10 點為上限</p>
           </article>
           <div className="sectionRow"><h2>兌換好禮</h2><span className="sectionNote">兌換後發券至下方</span></div>
           <div className="grid2">
@@ -425,7 +432,7 @@ h1{font-size:34px;margin:8px 0 6px;line-height:1.2;letter-spacing:-.01em}h2{font
 .pointsKicker{letter-spacing:.2em;font-weight:800;font-size:13px;margin:0;opacity:.92}
 .balanceRow{display:flex;align-items:baseline;gap:8px;margin:6px 0 4px}.balance{font-size:72px;font-weight:800;line-height:1.05;letter-spacing:-.02em}.balanceUnit{font-size:20px;font-weight:700}
 .progress{height:12px;background:rgba(255,255,255,.35);border-radius:999px;overflow:hidden;margin:14px 0 12px}.progress span{display:block;height:100%;background:#fff;border-radius:999px;transition:width .4s ease}
-.pointsHint{margin:0;font-size:15px;line-height:1.55}
+.pointsHint{margin:0;font-size:15px;line-height:1.55}.pointsSubHint{margin:6px 0 0;font-size:13px;opacity:.75;white-space:nowrap}
 .qrCard{padding:26px 18px}.qrCard img{max-width:100%;height:auto}
 .plus{color:#248A3D;white-space:nowrap}.minus{color:#D70015;white-space:nowrap}.input{width:100%;padding:14px;border-radius:16px;border:1px solid #D2D2D7;font-size:16px;background:#fff}
 .avatar{border-radius:50%}
