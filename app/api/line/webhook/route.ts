@@ -121,7 +121,7 @@ async function keywordReply(text: string): Promise<string | null> {
 }
 
 export async function POST(request: Request) {
-  const secret = process.env.LINE_CHANNEL_SECRET;
+  const secret = process.env.LINE_CHANNEL_SECRET?.trim();
   if (!secret) {
     console.error('[line-webhook] LINE_CHANNEL_SECRET 未設定，拒絕處理 webhook');
     return NextResponse.json({ error: 'webhook not configured' }, { status: 503 });
