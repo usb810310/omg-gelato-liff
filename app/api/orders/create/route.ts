@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getLineMember } from '@/lib/member-points';
 import { firebaseGet, firebasePost, reservePickupCode } from '@/lib/firebase-server';
 import { validatePickupSlot, type BusinessHours } from '@/lib/business-hours';
+import { orderCreatedText, pushLineTextSafe } from '@/lib/line-notify';
 
 export const runtime = 'nodejs';
 const PRICE_TABLE: Record<string, number> = { 'OMG獨享杯': 100, 'OMG雙重奏': 120, 'OMG分享盒': 420 };
@@ -56,6 +57,7 @@ export async function POST(request: Request) {
       memberType: member ? 'line' : 'guest', pointsAwardStatus: member ? 'pending' : 'disabled', createdAt: new Date().toISOString(),
     };
     const result = await firebasePost<{ name?: string }>('orders', orderData);
+    if (member?.userId) await pushLineTextSafe(member.userId, orderCreatedText({ pickupNo, total, pickupDate, pickupTime }));
     return NextResponse.json({ success: true, orderNo, pickupNo, orderId: result?.name || null });
   } catch (error) {
     const message = error instanceof Error ? error.message : '建立訂單失敗';

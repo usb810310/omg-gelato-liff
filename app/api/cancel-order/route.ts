@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { cancelWaitingOrder, OrderCancellationError } from '@/lib/linepay';
+import { orderCancelledText, pushLineTextSafe } from '@/lib/line-notify';
 
 export const runtime = 'nodejs';
 
@@ -46,6 +47,7 @@ export async function POST(request: Request) {
     }
 
     const result = await cancelWaitingOrder(orderNo, orderId || undefined, lineUser.userId);
+    await pushLineTextSafe(lineUser.userId, orderCancelledText(orderNo));
     return NextResponse.json({
       success: true,
       refunded: Boolean(result?.refunded),

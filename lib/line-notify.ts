@@ -91,3 +91,31 @@ export function buildPaymentSuccessCard(order: PaymentOrder) {
     },
   };
 }
+
+/** Push a plain-text message; never throws — failures only log. */
+export async function pushLineTextSafe(userId: string | null | undefined, text: string): Promise<boolean> {
+  const to = typeof userId === 'string' ? userId.trim() : '';
+  if (!to || !/^U[0-9a-f]{32}$/i.test(to)) return false;
+  try {
+    await pushLineMessage(to, { type: 'text', text: text.slice(0, 4900) });
+    return true;
+  } catch (error) {
+    console.error('LINE 推播失敗:', error instanceof Error ? error.message : error);
+    return false;
+  }
+}
+
+export function orderCreatedText(order: { pickupNo?: string; total?: number; pickupDate?: string; pickupTime?: string }) {
+  const when = [order.pickupDate, order.pickupTime].filter(Boolean).join(' ');
+  return [
+    'OMG! On My Gelato 已收到你的訂單 🍨',
+    `取餐號碼：${order.pickupNo || '待分配'}`,
+    when ? `取餐時間：${when}` : '',
+    `金額：$${Number(order.total || 0).toFixed(0)}，到店現場付款`,
+    '店家接單與餐點完成時會再通知你。',
+  ].filter(Boolean).join('\n');
+}
+
+export function orderCancelledText(pickupNo?: string) {
+  return `OMG! On My Gelato 訂單已取消${pickupNo ? `（取餐號碼 ${pickupNo}）` : ''}。如有疑問請聯絡店家。`;
+}
