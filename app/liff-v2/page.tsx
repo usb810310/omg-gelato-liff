@@ -129,9 +129,20 @@ export default function LiffV2() {
 
   useEffect(() => {
     const off1 = onValue(ref(db(), 'todayFlavors'), (snap) => {
-      const val = (snap.val() || {}) as Record<string, { name?: string; soldOut?: boolean; sortOrder?: number }>;
-      setFlavors(Object.entries(val).map(([id, v]) => ({ id, name: String(v?.name || ''), soldOut: Boolean(v?.soldOut), sortOrder: Number(v?.sortOrder || 0) }))
-        .filter((f) => f.name).sort((a, b) => a.sortOrder - b.sortOrder));
+      // 與 POS 寫入格式一致：todayFlavors/{id} = { name, soldOut, sortOrder }。
+      // 同時容忍舊資料的字串值與 flavor/title、isSoldOut 等舊欄位，避免有口味卻讀不到。
+      const val = snap.val() || {};
+      const entries = Array.isArray(val) ? val.map((v, i) => [String(i), v] as const) : Object.entries(val);
+      setFlavors(entries.map(([id, v]) => {
+        if (typeof v === 'string') return { id, name: v.trim(), soldOut: false, sortOrder: 0 };
+        const row = (v || {}) as Record<string, unknown>;
+        return {
+          id,
+          name: String(row.name || row.flavor || row.title || '').trim(),
+          soldOut: row.soldOut === true || row.isSoldOut === true || row.soldout === true || row.status === 'soldOut',
+          sortOrder: Number(row.sortOrder || row.order || 0),
+        };
+      }).filter((f) => f.name).sort((a, b) => a.sortOrder - b.sortOrder));
     });
     const off2 = onValue(ref(db(), 'businessHours'), (snap) => setHours(snap.val() as BusinessHours | null));
     return () => { off1(); off2(); };
@@ -394,27 +405,43 @@ export default function LiffV2() {
 
       {picking && (
         <div className="sheetWrap" onClick={() => setPicking(null)}>
-          <div className="sheet" onClick={(e) => e.stopPropagation()}>
+          <div className="sheet" role="dialog" aria-modal="true" aria-label={`選擇${picking.name}口味`} onClick={(e) => e.stopPropagation()}>
+            <div className="sheetHandle" aria-hidden="true" />
             <h2>{picking.name}</h2><p className="muted">選 {picking.flavorCount} 種口味（已選 {picked.length}）</p>
-            <div className="chips">{flavors.map((f) => (
-              <button key={f.id} disabled={f.soldOut} className={`chip btnChip ${picked.includes(f.name) ? 'sel' : ''}`} onClick={() => toggleFlavor(f.name)}>
-                {f.name}{picked.filter((x) => x === f.name).length > 1 ? ` ×${picked.filter((x) => x === f.name).length}` : ''}{f.soldOut ? '・售完' : ''}
-              </button>))}</div>
-            <button className="btn primary big" disabled={picked.length !== picking.flavorCount}
-              onClick={() => { setCart((c) => [...c, { name: picking.name, price: picking.price, qty: 1, flavors: picked, points: picking.points }]); setPicking(null); }}>
-              加入購物車・${picking.price}</button>
+            <div className="sheetBody">
+              {flavors.length ? (
+                <div className="chips">{flavors.map((f) => (
+                  <button key={f.id} disabled={f.soldOut} className={`chip btnChip ${picked.includes(f.name) ? 'sel' : ''}`} onClick={() => toggleFlavor(f.name)}>
+                    {f.name}{picked.filter((x) => x === f.name).length > 1 ? ` ×${picked.filter((x) => x === f.name).length}` : ''}{f.soldOut ? '・售完' : ''}
+                  </button>))}</div>
+              ) : (
+                <div className="sheetEmpty">
+                  <strong>今日口味尚未上架</strong>
+                  <p className="muted">請稍後再試，或到店詢問今日口味。</p>
+                </div>
+              )}
+              {flavors.length > 0 && flavors.every((f) => f.soldOut) && (
+                <p className="muted sheetSoldOutNote">今日口味已全數售完，請稍後再試。</p>
+              )}
+            </div>
+            <div className="sheetFooter">
+              <button className="btn primary big" disabled={!flavors.some((f) => !f.soldOut) || picked.length !== picking.flavorCount}
+                onClick={() => { setCart((c) => [...c, { name: picking.name, price: picking.price, qty: 1, flavors: picked, points: picking.points }]); setPicking(null); }}>
+                {flavors.length ? `加入購物車・$${picking.price}` : '今日口味尚未上架，請稍後再試'}</button>
+              <button className="btn big sheetCancel" onClick={() => setPicking(null)}>取消</button>
+            </div>
           </div>
         </div>
       )}
 
       <div style={{ textAlign: 'center', color: '#AEAEB2', fontSize: 11, marginTop: 28 }}>Preview 2026-12-14 · LIFF SDK {typeof liff.getVersion === 'function' ? liff.getVersion() : '2.32.1'}</div>
-      <nav className="nav">
+      {!picking && <nav className="nav">
         {([['home', '首頁'], ['points', '點數兌換'], ['qr', '付款碼'], ['service', '服務'], ['member', '會員中心']] as [Tab, string][]).map(([key, label]) => (
           <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
             <NavIcon tab={key} active={tab === key} /><span className="navLabel">{label}</span>
           </button>
         ))}
-      </nav>
+      </nav>}
     </main>
   );
 }
@@ -453,8 +480,17 @@ h1{font-size:34px;margin:8px 0 6px;line-height:1.2;letter-spacing:-.01em}h2{font
 .notice{background:#F5F5F7;padding:16px;border-radius:20px;margin:0 0 16px}.notice p{margin:0;line-height:1.55;font-size:15px}
 .loginBtn{display:block;width:100%;margin-top:12px;padding:13px 18px;border:0;border-radius:999px;background:#0071E3;color:#fff;font-weight:700;font-size:16px;white-space:nowrap;cursor:pointer}
 .toast{position:fixed;left:50%;bottom:calc(118px + env(safe-area-inset-bottom));transform:translateX(-50%);background:rgba(29,29,31,.92);color:#fff;padding:12px 18px;border-radius:999px;z-index:30;max-width:88vw;text-align:center}
-.sheetWrap{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:20;display:flex;align-items:flex-end;justify-content:center}
-.sheet{background:#F5F5F7;width:100%;max-width:430px;border-radius:28px 28px 0 0;padding:24px 18px calc(22px + env(safe-area-inset-bottom));max-height:88dvh;overflow-y:auto}
+.sheetWrap{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:60;display:flex;align-items:flex-end;justify-content:center}
+.sheet{background:#F5F5F7;width:100%;max-width:430px;border-radius:28px 28px 0 0;padding:14px 18px 0;max-height:88dvh;display:flex;flex-direction:column;box-shadow:0 -12px 40px rgba(0,0,0,.18)}
+.sheetHandle{width:40px;height:5px;border-radius:999px;background:#C7C7CC;margin:2px auto 14px;flex:none}
+.sheet h2{margin-top:0}
+.sheetBody{overflow-y:auto;-webkit-overflow-scrolling:touch;padding:4px 0 16px;min-height:96px}
+.sheetEmpty{background:#fff;border-radius:20px;padding:28px 18px;text-align:center}
+.sheetEmpty strong{font-size:18px}
+.sheetEmpty p{margin:8px 0 0}
+.sheetSoldOutNote{text-align:center;margin:14px 0 0}
+.sheetFooter{flex:none;background:#F5F5F7;padding:12px 0 calc(16px + env(safe-area-inset-bottom));border-top:1px solid rgba(0,0,0,.06)}
+.sheetCancel{margin-top:8px}
 .nav{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom));width:min(430px,calc(100vw - 28px));display:flex;background:rgba(255,255,255,.96);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid rgba(0,0,0,.08);border-radius:999px;padding:7px;box-shadow:0 10px 32px rgba(0,0,0,.14);z-index:25}
 .nav button{flex:1 1 0;min-width:0;height:60px;border:0;background:transparent;padding:7px 2px;border-radius:999px;font-size:13px;font-weight:600;color:#6E6E73;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer;transition:background .25s ease}
 .nav button.active{background:#E8E8ED;color:#0071E3;font-weight:700}
