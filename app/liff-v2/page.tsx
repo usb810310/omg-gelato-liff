@@ -63,10 +63,19 @@ function db() {
   const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
   return getDatabase(app);
 }
+const TECHNICAL_ERROR = /SDK|FIREBASE|_JSON|PRIVATE_KEY|SERVICE_ACCOUNT|process\.env|stack|undefined|null|TypeError|ReferenceError/i;
+function friendlyError(message: unknown, fallback = '連線失敗，請稍後再試') {
+  const text = typeof message === 'string' ? message : '';
+  if (!text || TECHNICAL_ERROR.test(text) || text.length > 60) {
+    if (text) console.error('[liff-v2]', text);
+    return fallback;
+  }
+  return text;
+}
 async function postJson(path: string, body: unknown) {
   const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store' });
   const result = await res.json().catch(() => ({}));
-  if (!res.ok || !result.success) throw new Error(result.error || '連線失敗，請稍後再試');
+  if (!res.ok || !result.success) throw new Error(friendlyError(result.error));
   return result;
 }
 
@@ -156,7 +165,7 @@ export default function LiffV2() {
       const r = await postJson('/api/member/qr', { accessToken: tokenRef.current, mode: 'member' });
       const dataUrl = await QRCode.toDataURL(r.token, { errorCorrectionLevel: 'M', margin: 2, width: 280, color: { dark: '#181512', light: '#ffffff' } });
       setQr({ dataUrl, expiresAt: Number(r.expiresAt || Date.now() + 90_000) });
-    } catch (e) { showToast(e instanceof Error ? e.message : '付款碼產生失敗'); }
+    } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '付款碼暫時無法產生，請稍後再試')); }
   }, []);
   useEffect(() => {
     if (tab !== 'qr') return;
@@ -202,7 +211,7 @@ export default function LiffV2() {
       showToast(`下單成功，取餐號 ${r.pickupNo || ''}，現場付款後集 ${cartPoints} 點`);
       setTab('service');
       void refreshMember();
-    } catch (e) { showToast(e instanceof Error ? e.message : '下單失敗'); }
+    } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '下單失敗，請稍後再試')); }
     finally { setBusy(false); }
   };
 
@@ -213,7 +222,7 @@ export default function LiffV2() {
       await postJson('/api/member/rewards/redeem', { accessToken: tokenRef.current, rewardType, idempotencyKey: window.crypto.randomUUID() });
       showToast(`已兌換${title}，到店出示兌換券`);
       void refreshMember();
-    } catch (e) { showToast(e instanceof Error ? e.message : '兌換失敗'); }
+    } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '兌換失敗，請稍後再試')); }
     finally { setBusy(false); }
   };
 
@@ -224,7 +233,7 @@ export default function LiffV2() {
       await postJson('/api/cancel-order', { orderNo: order.orderNo, orderId: order.id, accessToken: tokenRef.current });
       showToast('訂單已取消');
       void refreshMember();
-    } catch (e) { showToast(e instanceof Error ? e.message : '取消失敗'); }
+    } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '取消失敗，請稍後再試')); }
     finally { setBusy(false); }
   };
 
@@ -234,7 +243,7 @@ export default function LiffV2() {
     try {
       await postJson('/api/wishlist', { accessToken: tokenRef.current, wishText: wish.trim() });
       setWish(''); showToast('許願已送出');
-    } catch (e) { showToast(e instanceof Error ? e.message : '許願失敗'); }
+    } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '許願失敗，請稍後再試')); }
     finally { setBusy(false); }
   };
 
