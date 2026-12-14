@@ -43,6 +43,14 @@ type Flavor = { id: string; name: string; soldOut: boolean; sortOrder: number };
 type CartItem = { name: string; price: number; qty: number; flavors: string[]; points: number };
 type Order = Record<string, unknown> & { id?: string; orderNo?: string; pickupNo?: string; status?: string; total?: number; payment?: string; paymentStatus?: string; paymentMethod?: string; pickupDate?: string; pickupTime?: string; items?: Array<{ name?: string; qty?: number; flavorDisplay?: string }> };
 type Points = { balance?: number; entries?: Record<string, { delta?: number; type?: string; sourceLabel?: string; createdAt?: number; orderNo?: string }>; rewardVouchers?: Record<string, { id?: string; title?: string; pointsCost?: number; status?: string; issuedAt?: number }> };
+// 舊官方集點卡轉移狀態（唯讀）：由 POS 店員核對章數後寫入，客人不能自己領點。
+type LegacyCardTransfer = { transferred: boolean; stamps?: number; points?: number; transferredAt?: number | string; balance?: number };
+function formatTransferDate(value: number | string | undefined) {
+  if (value === undefined || value === '') return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+}
 
 const STATUS_LABEL: Record<string, string> = {
   waiting_accept: '待接單', pending: '待接單', accepted: '已接單', preparing: '製作中',
@@ -65,7 +73,7 @@ const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = 
 // 並存 sessionStorage，登入回來（redirectUri 不能帶參數，否則與 Callback URL
 // 不符被 LINE 擋）再還原到小卡指定的分頁，還原後清除避免之後開首頁又跳舊分頁。
 const ENTRY_KEY = 'omg-liff-v2-entry';
-const BUILD_MARKER = 'Preview 2026-12-14 克數統一 100g ±／140g ±／500g ±';
+const BUILD_MARKER = 'Preview 2026-12-15 舊集點卡轉移狀態';
 function entryParams(): { params: URLSearchParams; fromUrl: boolean } {
   const params = new URLSearchParams();
   if (typeof window === 'undefined') return { params, fromUrl: false };
@@ -189,6 +197,8 @@ export default function LiffV2() {
   const [flavors, setFlavors] = useState<Flavor[]>([]);
   const [hours, setHours] = useState<BusinessHours | null>(null);
   const [points, setPoints] = useState<Points | null>(null);
+  const [legacyCard, setLegacyCard] = useState<LegacyCardTransfer | null>(null);
+  const [legacyCardError, setLegacyCardError] = useState(false);
   const [orders, setOrders] = useState<Order[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [picking, setPicking] = useState<(typeof PRODUCTS)[number] | null>(null);
@@ -284,12 +294,16 @@ export default function LiffV2() {
   const refreshMember = useCallback(async () => {
     const accessToken = tokenRef.current;
     if (!accessToken) return;
-    const [p, o] = await Promise.allSettled([
+    const [p, o, legacy] = await Promise.allSettled([
       postJson('/api/member/points', { accessToken }),
       postJson('/api/orders', { accessToken }),
+      postJson('/api/member/legacy-card-transfer/status', { accessToken }),
     ]);
     if (p.status === 'fulfilled') setPoints(p.value.points || {});
     if (o.status === 'fulfilled') setOrders(o.value.orders || []);
+    // 舊集點卡狀態查詢失敗只影響該卡片，不擋點數/訂單等其他功能。
+    if (legacy.status === 'fulfilled') { setLegacyCard(legacy.value as LegacyCardTransfer); setLegacyCardError(false); }
+    else setLegacyCardError(true);
   }, []);
 
   useEffect(() => {
@@ -355,6 +369,11 @@ export default function LiffV2() {
     })();
     return () => { cancelled = true; };
   }, [refreshMember]);
+
+  // 進點數兌換分頁時重查（店員剛在門市完成舊卡轉移，客人切分頁就能看到）。
+  useEffect(() => {
+    if (tab === 'points' && profile) void refreshMember();
+  }, [tab, profile, refreshMember]);
 
   // 付款碼：90 秒短效 token，60 秒自動刷新
   const loadQr = useCallback(async () => {
@@ -650,6 +669,27 @@ export default function LiffV2() {
             <div className="balanceRow"><span className="balance">{balance}</span><span className="balanceUnit">點</span></div>
             <div className="progress" role="img" aria-label={`目前進度 ${segmentPoints} / 100 點`}><span style={{ width: `${segmentPoints}%` }} /></div>
             <p className="pointsHint">{`目前進度 ${segmentPoints} / 100 點`}</p>
+          </article>
+          <h2>舊集點卡轉移</h2>
+          <article className="card">
+            {!profile ? (
+              <p className="muted">登入 LINE 後查看轉移狀態。帶舊集點卡到門市，店員核對章數後轉入新點數，1 章 = 10 點，同一 LINE 帳號只能轉一次。</p>
+            ) : legacyCard?.transferred ? (
+              <>
+                <p className="row"><strong>已轉移 {legacyCard.stamps ?? 0} 章 = {legacyCard.points ?? 0} 點</strong>
+                  {formatTransferDate(legacyCard.transferredAt) && <span className="muted">{formatTransferDate(legacyCard.transferredAt)}</span>}</p>
+                <p className="muted">舊集點卡點數已轉入目前餘額，同一 LINE 帳號只能轉一次。</p>
+              </>
+            ) : legacyCardError ? (
+              <>
+                <p className="muted">轉移狀態暫時無法查詢，請稍後再試，或到門市請店員協助確認。其他功能不受影響。</p>
+                <button className="btn" onClick={() => void refreshMember()}>重新查詢</button>
+              </>
+            ) : legacyCard ? (
+              <p className="muted">帶舊集點卡到門市，店員核對章數後轉入新點數，1 章 = 10 點，同一 LINE 帳號只能轉一次。</p>
+            ) : (
+              <p className="muted">轉移狀態查詢中…</p>
+            )}
           </article>
           <h2>兌換好禮</h2>
           <div className="grid2">
