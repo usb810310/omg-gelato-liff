@@ -19,6 +19,14 @@ function safeItems(value: unknown) {
     return { name, price, qty, flavorDisplay: text(item.flavorDisplay, 240) };
   });
 }
+
+function pickupLabel(pickupDate: string, pickupTime: string) {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date());
+  const tomorrow = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date(Date.now() + 86400000));
+  const day = pickupDate === today ? '今天' : pickupDate === tomorrow ? '明天' : pickupDate;
+  return pickupTime === 'immediate' ? `${day} 立即取餐` : `${day} ${pickupTime}`;
+}
+
 export async function POST(request: Request) {
   try {
     const body = await request.json().catch(() => ({}));
@@ -63,7 +71,7 @@ export async function POST(request: Request) {
         await pushLineMessage(member.userId, buildOrderCard({
           orderNo, pickupNo, total, items,
           title: '成功送出訂單',
-          subtitle: pickupTime ? `${pickupDate || '今天'} ${pickupTime} 取餐` : undefined,
+          subtitle: pickupTime ? `${pickupLabel(pickupDate, pickupTime)} 取餐` : undefined,
           paymentHint: orderData.payment === 'LINE Pay' ? '請完成 LINE Pay 付款' : '到店現場付款，付款完成後集點',
         }));
       } catch (e) { console.error('LINE 小卡推播失敗', e); }

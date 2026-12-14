@@ -56,6 +56,23 @@ export function getLiffReturnUrl() {
   return process.env.NEXT_PUBLIC_LIFF_URL || 'https://liff.line.me/2011536222-v4OvTSup';
 }
 
+/**
+ * 新版五分頁 LIFF 入口（小卡按鈕、LINE Pay 回跳共用）。
+ * 預設用 LIFF URL：合併並把 LIFF endpoint 切到 /liff-v2 後，
+ * ?tab=service&orderNo=... 會由新版頁面解析（同時支援 liff.state）。
+ * Preview 測試時可在 Vercel Preview scope 設定 LIFF_V2_URL=
+ * https://omg-gelato-git-feat-liff-v2-five-tab-omg-liff.vercel.app/liff-v2
+ * 讓小卡先連到 Preview 新版；正式環境不要設定，維持 LIFF URL。
+ */
+export function getLiffV2Url(params: Record<string, string | undefined> = {}) {
+  const base = process.env.LIFF_V2_URL || getLiffReturnUrl();
+  const url = new URL(base);
+  for (const [key, value] of Object.entries(params)) {
+    if (value) url.searchParams.set(key, value);
+  }
+  return url.toString();
+}
+
 function encodeLargeIntegers(text: string) {
   return text.replace(/:\s*(\d{16,})(?=\s*[,}])/g, ': "$1"');
 }

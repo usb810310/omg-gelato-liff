@@ -2,7 +2,9 @@
 
 // OMG LIFF v2：五分頁膠囊導航（首頁/點數兌換/付款碼/服務/會員中心），接現有後端 API。
 // 資料來源：RTDB todayFlavors/businessHours/announcements（公開讀）＋ /api/*（LINE token 驗證）。
-// LINE Pay 目前後端回 503 暫停，介面先顯示現場付款；啟用後再接 /api/linepay/request。
+// 取餐時間還原舊版設定：今天/明天、30 分鐘時段、營業時間連動、立即取餐。
+// LINE Pay：/api/linepay/status 啟用時顯示線上付款選項，付款成功後端自動入點。
+// 小卡深連結：?tab=service&orderNo=...（查看訂單）、?tab=payment（點數核銷付款碼）。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import liff from '@line/liff';
@@ -38,7 +40,7 @@ const PRODUCTS = [
 type Tab = 'home' | 'points' | 'qr' | 'service' | 'member';
 type Flavor = { id: string; name: string; soldOut: boolean; sortOrder: number };
 type CartItem = { name: string; price: number; qty: number; flavors: string[]; points: number };
-type Order = Record<string, unknown> & { id?: string; orderNo?: string; pickupNo?: string; status?: string; total?: number; items?: Array<{ name?: string; qty?: number; flavorDisplay?: string }> };
+type Order = Record<string, unknown> & { id?: string; orderNo?: string; pickupNo?: string; status?: string; total?: number; payment?: string; paymentStatus?: string; paymentMethod?: string; pickupDate?: string; pickupTime?: string; items?: Array<{ name?: string; qty?: number; flavorDisplay?: string }> };
 type Points = { balance?: number; entries?: Record<string, { delta?: number; type?: string; sourceLabel?: string; createdAt?: number; orderNo?: string }>; rewardVouchers?: Record<string, { id?: string; title?: string; pointsCost?: number; status?: string; issuedAt?: number }> };
 
 const STATUS_LABEL: Record<string, string> = {
@@ -53,6 +55,90 @@ const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = 
   service: { kicker: 'SERVICE', title: '服務', desc: '訂單狀態、許願池與門市資訊。' },
   member: { kicker: 'MEMBER CENTER', title: '會員中心', desc: '你的點數、兌換券與集點規則。' },
 };
+
+
+// ---- 深連結解析（小卡 / LINE Pay 回跳）----
+// 直接參數：/liff-v2?tab=service&orderNo=WEB-XXX、?tab=payment
+// LIFF URL 參數會被包進 liff.state（例如 %2F%3Ftab%3Dservice），一併解析。
+// 登入跳轉前先存 sessionStorage，避免 redirectUri 帶參數與 Callback URL 不符被 LINE 擋。
+const ENTRY_KEY = 'omg-liff-v2-entry';
+function entryParams(): URLSearchParams {
+  const params = new URLSearchParams();
+  if (typeof window === 'undefined') return params;
+  const merge = (raw: string) => {
+    const q = raw.includes('?') ? raw.slice(raw.indexOf('?') + 1) : raw.replace(/^\//, '');
+    new URLSearchParams(q).forEach((v, k) => { if (!params.has(k)) params.set(k, v); });
+  };
+  merge(window.location.search);
+  const state = params.get('liff.state');
+  if (state) { try { merge(decodeURIComponent(state)); } catch { merge(state); } }
+  if (!params.has('tab') && !params.has('orderNo')) {
+    try { const saved = sessionStorage.getItem(ENTRY_KEY); if (saved) merge(saved); } catch { /* ignore */ }
+  }
+  return params;
+}
+function tabFromParam(value: string | null): Tab | null {
+  if (value === 'home' || value === 'points' || value === 'service' || value === 'member') return value;
+  if (value === 'qr' || value === 'payment' || value === 'payment-code' || value === 'paycode') return 'qr';
+  if (value === 'orders' || value === 'order') return 'service';
+  if (value === 'redeem' || value === 'rewards') return 'points';
+  return null;
+}
+
+// ---- 取餐時段（與舊版 public/menu + 後端 validatePickupSlot 同規則）----
+// 今天/明天兩天、30 分鐘為單位、時段由 businessHours（週排程+特殊日期+shopMode）決定、
+// 今天已過時段不可選、營業中可選「立即取餐」。無額外提前量（與舊版相同）。
+type PickupDay = 'today' | 'tomorrow';
+function taipeiClock(offsetDays = 0, at = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
+    weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date(at.getTime() + offsetDays * 86400000));
+  const get = (t: string) => parts.find((x) => x.type === t)?.value || '';
+  return {
+    dayKey: get('weekday').toLowerCase().slice(0, 3),
+    dateKey: `${get('year')}-${get('month')}-${get('day')}`,
+    minutes: Number(get('hour')) * 60 + Number(get('minute')),
+  };
+}
+function toMinutes(t: string) { const [h, m] = String(t).split(':').map(Number); return h * 60 + m; }
+function daySchedule(hours: BusinessHours | null, day: PickupDay, at = new Date()) {
+  const clock = taipeiClock(day === 'tomorrow' ? 1 : 0, at);
+  const weekly = { open: true, start: '13:00', end: '20:00', ...((hours as Record<string, unknown> | null)?.[clock.dayKey] as object || {}) } as { open?: boolean; start?: string; end?: string };
+  const special = hours?.specialDates?.[clock.dateKey];
+  return { clock, schedule: special ? { ...weekly, ...special, isSpecial: true } : { ...weekly, isSpecial: false } };
+}
+function pickupSlots(hours: BusinessHours | null, day: PickupDay, at = new Date()): Array<{ slot: string; disabled: boolean }> {
+  if (!hours) return [];
+  const mode = hours.shopMode || (hours.shopClosed ? 'off' : 'auto');
+  if (mode === 'off') return [];
+  if (mode === 'closed' && day === 'today') return [];
+  const { clock, schedule } = daySchedule(hours, day, at);
+  if (schedule.isSpecial && schedule.open === false) return [];
+  const forcedOpen = mode === 'open' && day === 'today' && !schedule.isSpecial;
+  if (!schedule.open && !forcedOpen) return [];
+  const nowMinutes = taipeiClock(0, at).minutes;
+  const slots: Array<{ slot: string; disabled: boolean }> = [];
+  for (let m = toMinutes(schedule.start || '13:00'); m <= toMinutes(schedule.end || '20:00'); m += 30) {
+    slots.push({ slot: `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`, disabled: day === 'today' && m <= nowMinutes });
+  }
+  void clock;
+  return slots;
+}
+function canImmediatePickup(hours: BusinessHours | null, at = new Date()) {
+  if (!hours) return false;
+  const mode = hours.shopMode || (hours.shopClosed ? 'off' : 'auto');
+  if (mode === 'off' || mode === 'closed') return false;
+  const { schedule } = daySchedule(hours, 'today', at);
+  if (schedule.isSpecial && schedule.open === false) return false;
+  const forcedOpen = mode === 'open' && !schedule.isSpecial;
+  if (!schedule.open && !forcedOpen) return false;
+  const minutes = taipeiClock(0, at).minutes;
+  return minutes >= toMinutes(schedule.start || '13:00') && minutes < toMinutes(schedule.end || '20:00');
+}
+function pickupDayAvailable(hours: BusinessHours | null, day: PickupDay, at = new Date()) {
+  return pickupSlots(hours, day, at).some((s) => !s.disabled) || (day === 'today' && canImmediatePickup(hours, at));
+}
 
 function NavIcon({ tab, active }: { tab: Tab; active: boolean }) {
   const common = { width: 24, height: 24, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true };
@@ -86,13 +172,10 @@ async function postJson(path: string, body: unknown) {
 }
 
 export default function LiffV2() {
-  const [tab, setTab] = useState<Tab>(() => {
-    if (typeof window !== 'undefined') {
-      const q = new URLSearchParams(window.location.search).get('tab');
-      if (q === 'home' || q === 'points' || q === 'qr' || q === 'service' || q === 'member') return q;
-    }
-    return 'points';
-  });
+  const [entry] = useState(() => entryParams());
+  const [tab, setTab] = useState<Tab>(() => tabFromParam(entry.get('tab')) || 'home');
+  const [highlightOrderNo] = useState(() => entry.get('orderNo') || entry.get('orderId') || '');
+  const [paymentResult] = useState(() => entry.get('payment') || '');
   const [profile, setProfile] = useState<{ userId: string; displayName: string; pictureUrl?: string; memberNo?: string } | null>(null);
   const [status, setStatus] = useState('載入中…');
   const [flavors, setFlavors] = useState<Flavor[]>([]);
@@ -102,7 +185,14 @@ export default function LiffV2() {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [picking, setPicking] = useState<(typeof PRODUCTS)[number] | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
-  const [pickupTime, setPickupTime] = useState('');
+  const [pickupDay, setPickupDay] = useState<PickupDay>('today');
+  const [pickupSlot, setPickupSlot] = useState(''); // 'immediate' 或 'H:MM'（30 分鐘時段）
+  const [customerNote, setCustomerNote] = useState('');
+  const [payMethod, setPayMethod] = useState<'onsite' | 'linepay'>('onsite');
+  const [linePayEnabled, setLinePayEnabled] = useState<boolean | null>(null);
+  const [payingOrderNo, setPayingOrderNo] = useState('');
+  const [voucherQr, setVoucherQr] = useState<{ voucherId: string; dataUrl: string; expiresAt: number } | null>(null);
+  const [voucherQrBusy, setVoucherQrBusy] = useState('');
   const [qr, setQr] = useState<{ dataUrl: string; expiresAt: number } | null>(null);
   const [now, setNow] = useState(Date.now());
   const [busy, setBusy] = useState(false);
@@ -119,6 +209,28 @@ export default function LiffV2() {
   const segmentFilled = segmentPoints === 0 && balance > 0 ? 10 : segmentPoints;
   const cartTotal = cart.reduce((s, i) => s + i.price * i.qty, 0);
   const cartPoints = cart.reduce((s, i) => s + i.points * i.qty, 0);
+  // 取餐時段（舊版規則）：今天/明天、30 分鐘、營業時間連動、立即取餐
+  const slotsToday = useMemo(() => pickupSlots(hours, 'today', new Date(now)), [hours, now]);
+  const slotsTomorrow = useMemo(() => pickupSlots(hours, 'tomorrow', new Date(now)), [hours, now]);
+  const slots = pickupDay === 'today' ? slotsToday : slotsTomorrow;
+  const immediateAvailable = useMemo(() => canImmediatePickup(hours, new Date(now)), [hours, now]);
+  const pickupDateKey = taipeiClock(pickupDay === 'tomorrow' ? 1 : 0, new Date(now)).dateKey;
+  const pickupLabel = pickupSlot === 'immediate' ? '立即取餐' : pickupSlot ? `${pickupDay === 'tomorrow' ? '明天' : '今天'} ${pickupSlot}` : '';
+  // 舊版行為：開啟取餐選擇時自動選第一個可選時段（立即取餐優先）
+  useEffect(() => {
+    if (!hours || !cart.length) return;
+    const day: PickupDay = pickupDayAvailable(hours, pickupDay, new Date(now)) ? pickupDay
+      : pickupDayAvailable(hours, 'today', new Date(now)) ? 'today' : 'tomorrow';
+    if (day !== pickupDay) { setPickupDay(day); return; }
+    const valid = pickupSlot === 'immediate'
+      ? day === 'today' && immediateAvailable
+      : slots.some((x) => x.slot === pickupSlot && !x.disabled);
+    if (!valid) {
+      const first = day === 'today' && immediateAvailable ? 'immediate' : slots.find((x) => !x.disabled)?.slot || '';
+      if (first !== pickupSlot) setPickupSlot(first);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hours, cart.length, pickupDay, slots, immediateAvailable]);
 
   const showToast = (msg: string) => { setToast(msg); window.setTimeout(() => setToast(''), 3200); };
 
@@ -167,6 +279,8 @@ export default function LiffV2() {
           const lastTry = Number(sessionStorage.getItem('omg-liff-auto-login-at') || 0);
           if (canAutoLogin && Date.now() - lastTry > 60000) {
             sessionStorage.setItem('omg-liff-auto-login-at', String(Date.now()));
+            // 保存深連結（tab/orderNo），登入回來後還原到小卡指定的分頁
+            if (entry.get('tab') || entry.get('orderNo')) sessionStorage.setItem(ENTRY_KEY, entry.toString());
             if (!cancelled) setStatus('正在自動登入 LINE…');
             liff.login({ redirectUri: `${window.location.origin}/liff-v2` });
             return;
@@ -204,13 +318,26 @@ export default function LiffV2() {
   }, []);
   useEffect(() => {
     if (tab !== 'qr') return;
+    // 開啟付款碼分頁即自動產生；登入完成（profile 就緒）後也會補產生，不用再按一次
     void loadQr();
     const t = window.setInterval(() => void loadQr(), 60_000);
     return () => window.clearInterval(t);
-  }, [tab, loadQr]);
+  }, [tab, loadQr, profile]);
+  // LINE Pay 是否啟用（後端 env 決定，前端只讀布林）
+  useEffect(() => {
+    fetch('/api/linepay/status', { cache: 'no-store' })
+      .then((r) => r.json()).then((r) => setLinePayEnabled(Boolean(r.enabled)))
+      .catch(() => setLinePayEnabled(false));
+  }, []);
+  // 小卡深連結：捲到指定訂單
+  useEffect(() => {
+    if (tab !== 'service' || !highlightOrderNo || !orders.length) return;
+    document.getElementById(`order-${highlightOrderNo}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [tab, highlightOrderNo, orders]);
   useEffect(() => { const t = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(t); }, []);
 
   const manualLogin = () => {
+    if (entry.get('tab') || entry.get('orderNo')) { try { sessionStorage.setItem(ENTRY_KEY, entry.toString()); } catch { /* ignore */ } }
     // redirectUri 必須與 LINE Login channel 已註冊的 Callback URL 完全一致，
     // 未註冊的網域（新 Preview）按下去仍會 400，需先在 LINE Developers 加入。
     liff.login({ redirectUri: `${window.location.origin}/liff-v2` });
@@ -226,28 +353,68 @@ export default function LiffV2() {
     });
   };
 
+  const startLinePay = async (orderNo: string) => {
+    if (!profile?.userId || payingOrderNo) return;
+    setPayingOrderNo(orderNo);
+    try {
+      const r = await postJson('/api/linepay/request', { orderNo, userId: profile.userId });
+      if (r.alreadyConfirmed) { showToast('已完成付款，點數已入帳'); void refreshMember(); return; }
+      const paymentUrl = liff.isInClient() ? (r.appPaymentUrl || r.paymentUrl) : (r.webPaymentUrl || r.paymentUrl);
+      if (!paymentUrl) throw new Error('LINE Pay 未回傳付款網址');
+      if (liff.isInClient() && typeof liff.openWindow === 'function') liff.openWindow({ url: paymentUrl, external: true });
+      else window.location.assign(paymentUrl);
+    } catch (e) {
+      showToast(friendlyError(e instanceof Error ? e.message : '', 'LINE Pay 付款失敗，可改現場付款'));
+      setTab('service'); void refreshMember();
+    } finally { setPayingOrderNo(''); }
+  };
+
   const submitOrder = async () => {
     if (!cart.length || busy) return;
+    if (!pickupSlot) { showToast('請先選擇取餐時間'); return; }
+    if (payMethod === 'linepay' && !profile) { showToast('LINE Pay 需先登入 LINE'); return; }
     setBusy(true);
     try {
-      const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date());
+      const useLinePay = payMethod === 'linepay' && linePayEnabled;
       const r = await postJson('/api/orders/create', {
         accessToken: tokenRef.current,
         order: {
           source: profile ? 'LIFF' : 'WEB_GUEST',
           userId: profile?.userId || null,
-          pickupDate: today,
-          pickupTime: pickupTime || new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(Date.now() + 15 * 60000)),
-          payment: '現場付款', paymentMethod: 'ONSITE_CASH',
-          items: cart.map((i) => ({ name: i.name, qty: i.qty, flavorDisplay: i.flavors.join(' / ') })),
+          pickupDate: pickupDateKey,
+          pickupTime: pickupSlot,
+          payment: useLinePay ? 'LINE Pay' : '現場付款',
+          paymentMethod: useLinePay ? 'ONSITE_LINEPAY' : 'ONSITE_CASH',
+          paymentNote: useLinePay ? 'LINE Pay' : '現場付款',
+          remark: `取餐時間：${pickupLabel}（${pickupDateKey.replaceAll('-', '/')} ${pickupSlot === 'immediate' ? '立即取餐' : pickupSlot}）`,
+          pickupRemark: `取餐時間：${pickupLabel}（${pickupDateKey.replaceAll('-', '/')} ${pickupSlot === 'immediate' ? '立即取餐' : pickupSlot}）`,
+          customerNote: customerNote.trim().slice(0, 120),
+          items: cart.map((i) => ({ name: i.name, qty: i.qty, flavorDisplay: i.flavors.join(' + ') })),
         },
       });
-      setCart([]);
-      showToast(`下單成功，取餐號 ${r.pickupNo || ''}${cartPoints > 0 ? `，現場付款後集 ${cartPoints} 點` : ''}`);
-      setTab('service');
-      void refreshMember();
+      setCart([]); setCustomerNote('');
+      if (useLinePay && r.orderNo) {
+        showToast(`訂單已送出，取餐號 ${r.pickupNo || ''}，前往 LINE Pay 付款…`);
+        void refreshMember();
+        await startLinePay(String(r.orderNo));
+      } else {
+        showToast(`下單成功，取餐號 ${r.pickupNo || ''}・${pickupLabel}${cartPoints > 0 ? `，現場付款後集 ${cartPoints} 點` : ''}`);
+        setTab('service');
+        void refreshMember();
+      }
     } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '下單失敗，請稍後再試')); }
     finally { setBusy(false); }
+  };
+
+  const showVoucherQr = async (voucherId: string) => {
+    if (voucherQrBusy) return;
+    setVoucherQrBusy(voucherId);
+    try {
+      const r = await postJson('/api/member/rewards/qr', { accessToken: tokenRef.current, voucherId });
+      const dataUrl = await QRCode.toDataURL(r.token, { errorCorrectionLevel: 'M', margin: 2, width: 280, color: { dark: '#181512', light: '#ffffff' } });
+      setVoucherQr({ voucherId, dataUrl, expiresAt: Number(r.expiresAt || Date.now() + 90_000) });
+    } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '兌換券核銷碼產生失敗')); }
+    finally { setVoucherQrBusy(''); }
   };
 
   const redeem = async (rewardType: string, title: string) => {
@@ -299,6 +466,13 @@ export default function LiffV2() {
       </header>
       {status && <div className="notice"><p>{status}</p>{needsLogin && <button className="loginBtn" onClick={manualLogin}>使用 LINE 登入</button>}</div>}
       {toast && <div className="toast">{toast}</div>}
+      {paymentResult && tab === 'service' && (
+        <div className="notice"><p>{paymentResult === 'success' ? 'LINE Pay 付款成功，點數已入帳。到店出示取餐號碼即可。'
+          : paymentResult === 'cancelled' ? 'LINE Pay 付款已取消，訂單保留，可改現場付款或重新付款。'
+          : paymentResult === 'processing' ? 'LINE Pay 付款結果確認中，請稍後重新整理訂單。'
+          : paymentResult === 'refunded' ? '訂單已取消，LINE Pay 款項已退款。'
+          : 'LINE Pay 付款未完成，可重新付款或改現場付款。'}</p></div>
+      )}
 
       {tab === 'home' && (
         <section>
@@ -306,7 +480,7 @@ export default function LiffV2() {
           <div className="chips">{flavors.length ? flavors.map((f) => (
             <span key={f.id} className={`chip ${f.soldOut ? 'soldout' : ''}`}>{f.name}{f.soldOut ? '・售完' : ''}</span>
           )) : <p className="muted">今日口味尚未上架</p>}</div>
-          <div className="sectionRow"><h2>線上點餐</h2><span className="sectionNote">現場付款</span></div>
+          <div className="sectionRow"><h2>線上點餐</h2><span className="sectionNote">{linePayEnabled ? '現場付款 / LINE Pay' : '現場付款'}</span></div>
           <div className="grid2">
           {PRODUCTS.map((p) => (
             <article key={p.name} className="card product">
@@ -322,9 +496,49 @@ export default function LiffV2() {
             <article className="card">
               <h3>購物車</h3>
               {cart.map((i, idx) => <p key={idx} className="row"><span>{i.name}（{i.flavors.join(' / ')}）×{i.qty}</span><strong>${i.price * i.qty}</strong></p>)}
-              <label className="muted">取餐時間 <input type="time" value={pickupTime} onChange={(e) => setPickupTime(e.target.value)} /></label>
-              <p className="muted">現場付款{cartPoints > 0 ? `・完成付款後集 ${cartPoints} 點` : ''}</p>
-              <button className="btn primary big" disabled={busy} onClick={submitOrder}>送出訂單・${cartTotal}</button>
+              <h3 style={{ marginTop: 18 }}>選擇取餐時間</h3>
+              <p className="muted">請選擇取餐日期與時段（30 分鐘為單位）</p>
+              <div className="pickupTabs">
+                {(['today', 'tomorrow'] as PickupDay[]).map((day) => {
+                  const available = pickupDayAvailable(hours, day, new Date(now));
+                  return (
+                    <button key={day} type="button" disabled={!available}
+                      className={`pickupTab ${pickupDay === day ? 'sel' : ''}`}
+                      onClick={() => { setPickupDay(day); setPickupSlot(''); }}>
+                      {day === 'today' ? '今天' : '明天'}{available ? '' : '・無可選時段'}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="slotGrid">
+                {pickupDay === 'today' && immediateAvailable && (
+                  <button type="button" className={`slot immediate ${pickupSlot === 'immediate' ? 'sel' : ''}`}
+                    onClick={() => setPickupSlot('immediate')}>⚡ 立即取餐</button>
+                )}
+                {slots.map(({ slot, disabled }) => (
+                  <button key={slot} type="button" disabled={disabled}
+                    className={`slot ${pickupSlot === slot ? 'sel' : ''}`}
+                    onClick={() => setPickupSlot(slot)}>{slot}</button>
+                ))}
+                {!slots.length && <p className="muted slotEmpty">這天店休或暫停接單，請改選其他日期</p>}
+              </div>
+              <p className="muted">{pickupLabel ? `已選：${pickupLabel}取餐` : '請點選上方時段'}</p>
+              <h3 style={{ marginTop: 18 }}>付款方式</h3>
+              <div className="payOptions">
+                <button type="button" className={`payOption ${payMethod === 'onsite' ? 'sel' : ''}`} onClick={() => setPayMethod('onsite')}>
+                  <strong>現場付款</strong><span>到店取餐時付款</span>
+                </button>
+                <button type="button" disabled={!linePayEnabled || !profile}
+                  className={`payOption ${payMethod === 'linepay' ? 'sel' : ''}`} onClick={() => setPayMethod('linepay')}>
+                  <strong>LINE Pay</strong>
+                  <span>{linePayEnabled === null ? '確認中…' : !linePayEnabled ? '線上付款暫停，請現場付款' : !profile ? '需先登入 LINE' : '線上付款，成功後自動集點'}</span>
+                </button>
+              </div>
+              <input className="input" style={{ marginTop: 12 }} value={customerNote} maxLength={120}
+                onChange={(e) => setCustomerNote(e.target.value)} placeholder="給店家的備註（選填）" />
+              <p className="muted">{payMethod === 'linepay' && linePayEnabled ? 'LINE Pay 付款成功後' : '現場付款完成後'}{cartPoints > 0 ? `集 ${cartPoints} 點` : '不集點'}</p>
+              <button className="btn primary big" disabled={busy || !pickupSlot} onClick={submitOrder}>
+                {pickupSlot ? `送出訂單・${pickupLabel}取餐・$${cartTotal}` : '請先選擇取餐時間'}</button>
             </article>
           )}
         </section>
@@ -353,8 +567,21 @@ export default function LiffV2() {
             </article>
           ))}
           </div>
+          <button className="btn primary big" onClick={() => setTab('qr')}>出示付款碼核銷集點</button>
           {vouchers.length > 0 && <><h2>我的兌換券</h2>{vouchers.map(([id, v]) => (
-            <article key={id} className="card row"><strong>{v.title}</strong><span className="muted">到店出示核銷</span></article>))}</>}
+            <article key={id} className="card">
+              <p className="row"><strong>{v.title}</strong><span className="muted">到店出示核銷</span></p>
+              {voucherQr?.voucherId === id && voucherQr.expiresAt > now ? (
+                <div className="center">
+                  <img src={voucherQr.dataUrl} alt={`${v.title}核銷碼`} width={220} height={220} />
+                  <p className="muted">請店員掃描核銷・{Math.max(0, Math.ceil((voucherQr.expiresAt - now) / 1000))} 秒後失效</p>
+                  <button className="btn" disabled={voucherQrBusy === id} onClick={() => void showVoucherQr(id)}>重新產生核銷碼</button>
+                </div>
+              ) : (
+                <button className="btn primary big" disabled={voucherQrBusy === id} onClick={() => void showVoucherQr(id)}>
+                  {voucherQrBusy === id ? '產生中…' : '出示兌換券核銷碼'}</button>
+              )}
+            </article>))}</>}
           <h2>點數紀錄</h2>
           {entries.length ? entries.map(([id, e]) => (
             <article key={id} className="card row"><span>{e.sourceLabel || e.type || '點數異動'}{e.orderNo ? `・${e.orderNo}` : ''}</span>
@@ -366,27 +593,38 @@ export default function LiffV2() {
       {tab === 'qr' && (
         <section className="center">
           <article className="card center qrCard">
-            {qr ? <img src={qr.dataUrl} alt="會員付款碼" width={240} height={240} /> : <p className="muted">產生中…</p>}
+            {qr ? <img src={qr.dataUrl} alt="會員付款碼" width={240} height={240} /> : <p className="muted">{profile ? '付款碼產生中…' : '登入 LINE 後自動產生付款碼'}</p>}
             <p className="muted">{profile?.memberNo ? `會員編號 ${profile.memberNo}・` : ''}{qrLeft} 秒後自動刷新</p>
             <p><strong>{balance} 點</strong></p>
             <button className="btn" onClick={() => void loadQr()}>立即刷新</button>
           </article>
-          <p className="muted">結帳時出示給店員掃描集點</p>
+          <p className="muted">結帳時出示給店員掃描核銷集點；兌換券核銷請到「點數兌換」出示兌換券核銷碼</p>
         </section>
       )}
 
       {tab === 'service' && (
         <section>
           <h2>我的訂單</h2>
-          {orders.length ? orders.slice(0, 10).map((o) => (
-            <article key={String(o.id || o.orderNo)} className="card">
+          {orders.length ? orders.slice(0, 10).map((o) => {
+            const isHighlighted = highlightOrderNo && String(o.orderNo) === highlightOrderNo;
+            const paid = o.paymentStatus === 'paid' || o.payment === '已付款';
+            const canLinePay = linePayEnabled && !paid && !['cancelled', 'rejected', 'voided', 'completed'].includes(String(o.status))
+              && (o.paymentMethod === 'ONSITE_LINEPAY' || o.payment === 'LINE Pay' || o.payment === '付款處理中' || o.payment === '付款失敗');
+            return (
+            <article key={String(o.id || o.orderNo)} id={`order-${o.orderNo}`} className={`card ${isHighlighted ? 'highlight' : ''}`}>
               <p className="row"><strong>取餐號 {o.pickupNo || o.orderNo}</strong><span className="chip">{STATUS_LABEL[String(o.status || '')] || o.status}</span></p>
+              <p className="muted">訂單編號 {o.orderNo}{o.pickupTime ? `・${o.pickupTime === 'immediate' ? '立即取餐' : `${o.pickupDate || ''} ${o.pickupTime}`} 取餐` : ''}</p>
               {(o.items || []).map((i, idx) => <p key={idx} className="muted">{i.name}（{i.flavorDisplay}）×{i.qty}</p>)}
-              <p className="row"><span className="muted">現場付款</span><strong>${o.total}</strong></p>
+              <p className="row"><span className="muted">{paid ? '已付款' : o.paymentMethod === 'ONSITE_LINEPAY' || o.payment === 'LINE Pay' ? 'LINE Pay 待付款' : '現場付款'}</span><strong>${o.total}</strong></p>
+              {canLinePay && (
+                <button className="btn primary big" disabled={payingOrderNo === String(o.orderNo)}
+                  onClick={() => void startLinePay(String(o.orderNo))}>
+                  {payingOrderNo === String(o.orderNo) ? '前往 LINE Pay…' : '立即用 LINE Pay 付款'}</button>)}
               {['waiting_accept', 'pending'].includes(String(o.status)) && (
                 <button className="btn danger" disabled={busy} onClick={() => cancelOrder(o)}>免費取消訂單</button>)}
             </article>
-          )) : <p className="muted">尚無訂單</p>}
+            );
+          }) : <p className="muted">尚無訂單</p>}
           <h2>許願池</h2>
           <article className="card">
             <input className="input" value={wish} onChange={(e) => setWish(e.target.value)} placeholder="想吃什麼口味？" maxLength={40} />
@@ -440,7 +678,7 @@ export default function LiffV2() {
         </div>
       )}
 
-      <div style={{ textAlign: 'center', color: '#AEAEB2', fontSize: 11, marginTop: 28 }}>Preview 2026-12-14 · LIFF SDK {typeof liff.getVersion === 'function' ? liff.getVersion() : '2.32.1'}</div>
+      <div style={{ textAlign: 'center', color: '#AEAEB2', fontSize: 11, marginTop: 28 }}>Preview 2026-12-14 四項修正 · LIFF SDK {typeof liff.getVersion === 'function' ? liff.getVersion() : '2.32.1'}</div>
       {!picking && <nav className="nav">
         {([['home', '首頁'], ['points', '點數兌換'], ['qr', '付款碼'], ['service', '服務'], ['member', '會員中心']] as [Tab, string][]).map(([key, label]) => (
           <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
@@ -504,5 +742,9 @@ h1{font-size:34px;margin:8px 0 6px;line-height:1.2;letter-spacing:-.01em}h2{font
 .pIcon{width:25px;height:25px;flex:none;border:2px solid #6E6E73;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:800;line-height:1;color:#6E6E73}
 .pIcon.pActive{background:#0071E3;border-color:#0071E3;color:#fff}
 .pRing{width:19px;height:19px;border:1.6px solid #fff;border-radius:50%;display:grid;place-items:center;font-size:11px}
+.highlight{outline:3px solid #0071E3;outline-offset:2px}
+.pickupTabs{display:flex;gap:8px;margin:10px 0}.pickupTab{flex:1;padding:13px;border-radius:999px;border:1px solid #D2D2D7;background:#fff;font-size:16px;font-weight:700;cursor:pointer}.pickupTab.sel{background:#0071E3;color:#fff;border-color:#0071E3}.pickupTab:disabled{opacity:.45}
+.slotGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0}.slot{padding:12px 4px;border-radius:14px;border:1px solid #D2D2D7;background:#fff;font-size:15px;font-weight:600;cursor:pointer}.slot.sel{background:#0071E3;color:#fff;border-color:#0071E3}.slot:disabled{opacity:.35;text-decoration:line-through}.slot.immediate{grid-column:1/-1;background:#E3F2E6;border-color:#248A3D;color:#248A3D;font-size:16px}.slot.immediate.sel{background:#248A3D;color:#fff}.slotEmpty{grid-column:1/-1;text-align:center}
+.payOptions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}.payOption{display:flex;flex-direction:column;gap:4px;align-items:flex-start;padding:14px;border-radius:18px;border:1px solid #D2D2D7;background:#fff;cursor:pointer;text-align:left}.payOption strong{font-size:16px}.payOption span{color:#86868B;font-size:13px;line-height:1.4}.payOption.sel{border-color:#0071E3;outline:2px solid #0071E3}.payOption:disabled{opacity:.5}
 @media (max-width:380px){.nav button{font-size:12px}h1{font-size:30px}.balance{font-size:60px}}
 `;

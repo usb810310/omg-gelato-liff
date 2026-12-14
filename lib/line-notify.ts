@@ -1,4 +1,4 @@
-import { getLiffReturnUrl } from '@/lib/linepay';
+import { getLiffV2Url } from '@/lib/linepay';
 
 export type OrderCardInput = {
   userId?: string | null;
@@ -29,10 +29,7 @@ export async function pushLineMessage(userId: string, message: Record<string, un
 }
 
 function liffTabUrl(tab: string, orderNo?: string) {
-  const url = new URL(getLiffReturnUrl());
-  url.searchParams.set('tab', tab);
-  if (orderNo) url.searchParams.set('orderNo', orderNo);
-  return url.toString();
+  return getLiffV2Url({ tab, orderNo });
 }
 
 // 統一訂單小卡：成功送出訂單／接單／完成／取消／付款成功共用
@@ -85,7 +82,7 @@ export function buildOrderCard(order: OrderCardInput) {
       footer: {
         type: 'box', layout: 'horizontal', paddingAll: '12px', spacing: 'sm', contents: [
           { type: 'button', style: 'primary', height: 'md', color: '#0071E3', flex: 1, action: { type: 'uri', label: '查看訂單', uri: liffTabUrl('service', orderNo) } },
-          { type: 'button', style: 'secondary', height: 'md', flex: 1, action: { type: 'uri', label: '點數核銷', uri: liffTabUrl('points') } },
+          { type: 'button', style: 'secondary', height: 'md', flex: 1, action: { type: 'uri', label: '點數核銷', uri: liffTabUrl('payment') } },
         ],
       },
     },

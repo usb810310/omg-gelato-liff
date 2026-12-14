@@ -380,6 +380,21 @@ async function updatePointsReversalStatus(
 
 export async function earnOnlineOrderPoints({ accessToken, orderNo, orderId }: { accessToken: string; orderNo: string; orderId: string }) {
   const member = await getLineMember(accessToken);
+  return earnOnlineOrderPointsForMember(member, orderNo, orderId);
+}
+
+/**
+ * 伺服器端入點（LINE Pay 付款確認成功時呼叫，沒有會員 accessToken）。
+ * 仍以訂單綁定的 userId 為準，並走同一套冪等帳本（entryId 相同），
+ * 與 POS 現場入點／award-order 重複呼叫不會重複入點。
+ * 只有 orderIsSettled（LINE Pay paid）才入點；取消／退款由 reverseOrderPoints 回收。
+ */
+export async function earnOnlineOrderPointsByUserId({ userId, orderNo, orderId }: { userId: string; orderNo: string; orderId: string }) {
+  if (!userId) throw new Error('訂單未綁定 LINE 會員');
+  return earnOnlineOrderPointsForMember({ userId, displayName: '' }, orderNo, orderId);
+}
+
+async function earnOnlineOrderPointsForMember(member: LineMember, orderNo: string, orderId: string) {
   const order = await findOrderByNo(String(orderNo), orderId);
   if (!order) throw new Error('找不到相符的線上訂單');
   if (order.isTest === true) throw new Error('測試訂單不能發送會員點數');
@@ -451,6 +466,17 @@ export async function earnOnlineOrderPoints({ accessToken, orderNo, orderId }: {
   if (ambiguousLegacyEntryDetected) throw new Error('此訂單編號已有舊點數紀錄且無法唯一對應，請管理員核對後再操作');
   const account = result.snapshot.val() as MemberPointsAccount;
   await reverseIfOrderIsTerminal(orderKey, orderId);
+  // 標記已入點（與 POS 入點一致）；訂單若已取消則不覆寫，回收流程會處理。
+  await adminDatabaseRef(`orders/${orderId}`).transaction((current) => {
+    if (!current || isOrderTerminal(current)) return;
+    return {
+      ...current,
+      pointsAwardStatus: 'awarded',
+      pointsAwardedAt: new Date().toISOString(),
+      pointsAwardMultiplier: multiplier,
+      pointsAwardRuleSource: appliedRule.source,
+    };
+  }).catch((e) => console.error('標記線上訂單已入點失敗', e));
   const ledgerEntry = account.entries?.[processedEntryId];
   return {
     member,

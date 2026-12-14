@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { callLinePay, findOrderByNo, getLiffReturnUrl, getPublicSiteUrl, updateOrder } from '@/lib/linepay';
+import { callLinePay, findOrderByNo, getLiffV2Url, getPublicSiteUrl, updateOrder } from '@/lib/linepay';
+import { earnOnlineOrderPointsByUserId } from '@/lib/member-points';
 import { getPaymentDisplayStatus, isOrderTerminal } from '@/lib/order-status';
 
 export const runtime = 'nodejs';
@@ -23,6 +24,14 @@ export async function POST(request: Request) {
     if (isOrderTerminal(order) || getPaymentDisplayStatus(order) === '已付款') {
       return NextResponse.json({ success: false, error: '這筆訂單目前無法付款' }, { status: 409 });
     }
+
+    const awardAfterPaid = async () => {
+      try {
+        await earnOnlineOrderPointsByUserId({ userId, orderNo: String(orderNo), orderId: order.key });
+      } catch (awardError) {
+        console.error('LINE Pay 已付款訂單補入點失敗:', awardError);
+      }
+    };
 
     // 同一筆訂單只允許一個 LINE Pay 交易。若第一次付款已建立交易，
     // 重新點擊付款時先查詢原交易，避免再次 request 觸發 LINE Pay 1172。
@@ -50,6 +59,7 @@ export async function POST(request: Request) {
             linePayConfirmedAt: new Date().toISOString(),
             linePayResult: confirmed.info?.payInfo || null,
           });
+          await awardAfterPaid();
           return NextResponse.json({ success: true, alreadyConfirmed: true, orderNo: String(orderNo) });
         }
         if (statusCode === '0123') {
@@ -59,6 +69,7 @@ export async function POST(request: Request) {
             linePayConfirmedAt: new Date().toISOString(),
             linePayResult: statusResponse.info?.payInfo || null,
           });
+          await awardAfterPaid();
           return NextResponse.json({ success: true, alreadyConfirmed: true, orderNo: String(orderNo) });
         }
       } catch (statusError) {
@@ -138,7 +149,7 @@ export async function POST(request: Request) {
       appPaymentUrl: info.paymentUrl?.app || paymentUrl,
       transactionId: String(info.transactionId),
       orderNo: String(orderNo),
-      returnUrl: getLiffReturnUrl(),
+      returnUrl: getLiffV2Url({ tab: 'service', orderNo: String(orderNo) }),
     });
   } catch (error) {
     console.error('LINE Pay request failed:', error);

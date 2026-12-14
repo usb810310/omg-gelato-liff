@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { adminDatabaseRef } from '@/lib/firebase-admin';
-import { completeLinePayRefund, callLinePay, findOrderByNo, getLiffReturnUrl, updateOrder } from '@/lib/linepay';
-import { reverseOrderPoints } from '@/lib/member-points';
+import { completeLinePayRefund, callLinePay, findOrderByNo, getLiffV2Url, updateOrder } from '@/lib/linepay';
+import { earnOnlineOrderPointsByUserId, reverseOrderPoints } from '@/lib/member-points';
 import { getPaymentDisplayStatus, isOrderCancelled, isOrderRefunded, isOrderRejected, isOrderTerminal } from '@/lib/order-status';
 import { buildPaymentSuccessCard, pushLineMessage } from '@/lib/line-notify';
 
@@ -11,8 +11,7 @@ export async function GET(request: Request) {
   const incomingUrl = new URL(request.url);
   const orderNo = incomingUrl.searchParams.get('orderId');
   const transactionId = incomingUrl.searchParams.get('transactionId');
-  const returnUrl = new URL(getLiffReturnUrl());
-  returnUrl.searchParams.set('orderNo', orderNo || '');
+  const returnUrl = new URL(getLiffV2Url({ tab: 'service', orderNo: orderNo || undefined }));
   returnUrl.searchParams.set('orderId', orderNo || '');
 
   async function notifyPaymentSuccess(order: Awaited<ReturnType<typeof findOrderByNo>>) {
@@ -23,6 +22,18 @@ export async function GET(request: Request) {
       await updateOrder(order!, { paymentSuccessNotifiedAt: new Date().toISOString() });
     } catch (notificationError) {
       console.error('LINE Pay 已成功，但付款成功小卡推送失敗:', notificationError);
+    }
+  }
+
+  // LINE Pay 付款成功即入點（冪等帳本，取消/退款自動回收）；失敗不擋回跳，
+  // 之後 POS 結帳或 award-order 仍可補入，不會重複。
+  async function awardPointsAfterPayment(order: Awaited<ReturnType<typeof findOrderByNo>>) {
+    const userId = typeof order?.userId === 'string' ? order.userId.trim() : '';
+    if (!order || !userId) return;
+    try {
+      await earnOnlineOrderPointsByUserId({ userId, orderNo: String(order.orderNo || orderNo || ''), orderId: order.key });
+    } catch (awardError) {
+      console.error('LINE Pay 付款成功後入點失敗（可由 POS/award-order 補入）:', awardError);
     }
   }
 
@@ -92,6 +103,7 @@ export async function GET(request: Request) {
     }
     if (getPaymentDisplayStatus(order) === '已付款') {
       returnUrl.searchParams.set('payment', 'success');
+      await awardPointsAfterPayment(order);
       await notifyPaymentSuccess(order);
       return NextResponse.redirect(returnUrl);
     }
@@ -167,6 +179,7 @@ export async function GET(request: Request) {
       return NextResponse.redirect(returnUrl);
     }
 
+    await awardPointsAfterPayment({ ...updatedOrder, payment: '已付款', paymentStatus: 'paid' });
     await notifyPaymentSuccess({ ...updatedOrder, payment: '已付款', paymentStatus: 'paid' });
     returnUrl.searchParams.set('payment', 'success');
     return NextResponse.redirect(returnUrl);
@@ -179,6 +192,7 @@ export async function GET(request: Request) {
           try {
             const reconciled = await reconcileAfterConfirmError(failedOrder, String(transactionId));
             if (reconciled.state === 'paid') {
+              await awardPointsAfterPayment(reconciled.order);
               await notifyPaymentSuccess(reconciled.order);
               returnUrl.searchParams.set('payment', 'success');
               returnUrl.searchParams.set('message', '付款已完成');
