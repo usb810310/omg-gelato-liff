@@ -58,13 +58,16 @@ const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = 
 
 
 // ---- 深連結解析（小卡 / LINE Pay 回跳）----
-// 直接參數：/liff-v2?tab=service&orderNo=WEB-XXX、?tab=payment
-// LIFF URL 參數會被包進 liff.state（例如 %2F%3Ftab%3Dservice），一併解析。
-// 登入跳轉前先存 sessionStorage，避免 redirectUri 帶參數與 Callback URL 不符被 LINE 擋。
+// 直接參數：/liff-v2?tab=service&orderNo=WEB-XXX、?tab=qr（舊 ?tab=payment 亦可）
+// LIFF URL 參數會被包進 liff.state（例如 %2F%3Ftab%3Dservice），一併解析；
+// liff.init 的二次跳轉或登入跳轉可能吃掉 query，因此 mount 後、init 前先解析，
+// 並存 sessionStorage，登入回來（redirectUri 不能帶參數，否則與 Callback URL
+// 不符被 LINE 擋）再還原到小卡指定的分頁，還原後清除避免之後開首頁又跳舊分頁。
 const ENTRY_KEY = 'omg-liff-v2-entry';
-function entryParams(): URLSearchParams {
+const BUILD_MARKER = 'Preview 2026-12-14 小卡按鈕修正 v2';
+function entryParams(): { params: URLSearchParams; fromUrl: boolean } {
   const params = new URLSearchParams();
-  if (typeof window === 'undefined') return params;
+  if (typeof window === 'undefined') return { params, fromUrl: false };
   const merge = (raw: string) => {
     const q = raw.includes('?') ? raw.slice(raw.indexOf('?') + 1) : raw.replace(/^\//, '');
     new URLSearchParams(q).forEach((v, k) => { if (!params.has(k)) params.set(k, v); });
@@ -72,10 +75,12 @@ function entryParams(): URLSearchParams {
   merge(window.location.search);
   const state = params.get('liff.state');
   if (state) { try { merge(decodeURIComponent(state)); } catch { merge(state); } }
-  if (!params.has('tab') && !params.has('orderNo')) {
+  if (window.location.hash.includes('tab=')) merge(window.location.hash);
+  const fromUrl = params.has('tab') || params.has('orderNo') || params.has('payment');
+  if (!fromUrl) {
     try { const saved = sessionStorage.getItem(ENTRY_KEY); if (saved) merge(saved); } catch { /* ignore */ }
   }
-  return params;
+  return { params, fromUrl };
 }
 function tabFromParam(value: string | null): Tab | null {
   if (value === 'home' || value === 'points' || value === 'service' || value === 'member') return value;
@@ -172,10 +177,12 @@ async function postJson(path: string, body: unknown) {
 }
 
 export default function LiffV2() {
-  const [entry] = useState(() => entryParams());
-  const [tab, setTab] = useState<Tab>(() => tabFromParam(entry.get('tab')) || 'home');
-  const [highlightOrderNo] = useState(() => entry.get('orderNo') || entry.get('orderId') || '');
-  const [paymentResult] = useState(() => entry.get('payment') || '');
+  // 深連結在 mount 後解析（SSR 沒有 window，useState initializer 讀 query
+  // 會與 server HTML 不一致造成 hydration 問題、參數被丟掉回首頁）。
+  const [tab, setTab] = useState<Tab>('home');
+  const [highlightOrderNo, setHighlightOrderNo] = useState('');
+  const [paymentResult, setPaymentResult] = useState('');
+  const entryRef = useRef<URLSearchParams>(new URLSearchParams());
   const [profile, setProfile] = useState<{ userId: string; displayName: string; pictureUrl?: string; memberNo?: string } | null>(null);
   const [status, setStatus] = useState('載入中…');
   const [flavors, setFlavors] = useState<Flavor[]>([]);
@@ -203,6 +210,24 @@ export default function LiffV2() {
   const closeTimerRef = useRef<number | null>(null);
   const [wish, setWish] = useState('');
   const tokenRef = useRef('');
+
+  // 小卡深連結：mount 後、liff.init 前先套用 tab/orderNo（effect 依宣告順序執行）。
+  useEffect(() => {
+    const { params, fromUrl } = entryParams();
+    entryRef.current = params;
+    const target = tabFromParam(params.get('tab'));
+    if (target) setTab(target);
+    else if (params.get('orderNo') || params.get('orderId')) setTab('service');
+    setHighlightOrderNo(params.get('orderNo') || params.get('orderId') || '');
+    setPaymentResult(params.get('payment') || '');
+    try {
+      if (fromUrl && (params.get('tab') || params.get('orderNo'))) {
+        sessionStorage.setItem(ENTRY_KEY, params.toString());
+      } else if (!fromUrl) {
+        sessionStorage.removeItem(ENTRY_KEY);
+      }
+    } catch { /* ignore */ }
+  }, []);
 
   const shop = useMemo(() => getShopStatus(hours, new Date(now)), [hours, now]);
   const balance = Math.max(0, points?.balance ?? 0);
@@ -296,7 +321,7 @@ export default function LiffV2() {
           if (canAutoLogin && Date.now() - lastTry > 60000) {
             sessionStorage.setItem('omg-liff-auto-login-at', String(Date.now()));
             // 保存深連結（tab/orderNo），登入回來後還原到小卡指定的分頁
-            if (entry.get('tab') || entry.get('orderNo')) sessionStorage.setItem(ENTRY_KEY, entry.toString());
+            if (entryRef.current.get('tab') || entryRef.current.get('orderNo')) sessionStorage.setItem(ENTRY_KEY, entryRef.current.toString());
             if (!cancelled) setStatus('正在自動登入 LINE…');
             liff.login({ redirectUri: `${window.location.origin}/liff-v2` });
             return;
@@ -353,7 +378,7 @@ export default function LiffV2() {
   useEffect(() => { const t = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(t); }, []);
 
   const manualLogin = () => {
-    if (entry.get('tab') || entry.get('orderNo')) { try { sessionStorage.setItem(ENTRY_KEY, entry.toString()); } catch { /* ignore */ } }
+    if (entryRef.current.get('tab') || entryRef.current.get('orderNo')) { try { sessionStorage.setItem(ENTRY_KEY, entryRef.current.toString()); } catch { /* ignore */ } }
     // redirectUri 必須與 LINE Login channel 已註冊的 Callback URL 完全一致，
     // 未註冊的網域（新 Preview）按下去仍會 400，需先在 LINE Developers 加入。
     liff.login({ redirectUri: `${window.location.origin}/liff-v2` });
@@ -464,6 +489,9 @@ export default function LiffV2() {
     finally { setBusy(false); }
   };
 
+  const displayOrders = highlightOrderNo
+    ? [...orders].sort((a, b) => Number(String(b.orderNo) === highlightOrderNo) - Number(String(a.orderNo) === highlightOrderNo))
+    : orders;
   const entries = Object.entries(points?.entries || {}).sort((a, b) => Number(b[1].createdAt || 0) - Number(a[1].createdAt || 0)).slice(0, 20);
   const vouchers = Object.entries(points?.rewardVouchers || {}).filter(([, v]) => v.status === 'issued');
   const qrLeft = qr ? Math.max(0, Math.ceil((qr.expiresAt - now) / 1000)) : 0;
@@ -478,6 +506,7 @@ export default function LiffV2() {
         </div>
         <h1>{tab === 'home' && profile ? `${profile.displayName}，今天想吃什麼？` : PAGE_HEAD[tab].title}</h1>
         <p className="pageDesc">{PAGE_HEAD[tab].desc}</p>
+        <p className="buildMarker">{BUILD_MARKER}</p>
       </header>
       {status && <div className="notice"><p>{status}</p>{needsLogin && <button className="loginBtn" onClick={manualLogin}>使用 LINE 登入</button>}</div>}
       {toast && <div className="toast">{toast}</div>}
@@ -638,7 +667,13 @@ export default function LiffV2() {
       {tab === 'service' && (
         <section>
           <h2>我的訂單</h2>
-          {orders.length ? orders.slice(0, 10).map((o) => {
+          {highlightOrderNo && (
+            <div className="notice"><p>{orders.some((o) => String(o.orderNo) === highlightOrderNo)
+              ? `已開啟訂單 ${highlightOrderNo}，下方橘框即為這筆訂單。`
+              : profile ? `訂單 ${highlightOrderNo} 載入中，或不在目前帳號的訂單列表。`
+              : `訂單 ${highlightOrderNo}：登入 LINE 後顯示訂單狀態。`}</p></div>
+          )}
+          {orders.length ? displayOrders.slice(0, 10).map((o) => {
             const isHighlighted = highlightOrderNo && String(o.orderNo) === highlightOrderNo;
             const paid = o.paymentStatus === 'paid' || o.payment === '已付款';
             const canLinePay = linePayEnabled && !paid && !['cancelled', 'rejected', 'voided', 'completed'].includes(String(o.status))
@@ -711,7 +746,7 @@ export default function LiffV2() {
         </div>
       )}
 
-      <div style={{ textAlign: 'center', color: '#AEAEB2', fontSize: 11, marginTop: 28 }}>Preview 2026-12-14 下單回聊天室 · LIFF SDK {typeof liff.getVersion === 'function' ? liff.getVersion() : '2.32.1'}</div>
+      <div style={{ textAlign: 'center', color: '#AEAEB2', fontSize: 11, marginTop: 28 }}>{BUILD_MARKER} · LIFF SDK {typeof liff.getVersion === 'function' ? liff.getVersion() : '2.32.1'}</div>
       {!picking && <nav className="nav">
         {([['home', '首頁'], ['points', '點數兌換'], ['qr', '付款碼'], ['service', '服務'], ['member', '會員中心']] as [Tab, string][]).map(([key, label]) => (
           <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
@@ -775,7 +810,8 @@ h1{font-size:34px;margin:8px 0 6px;line-height:1.2;letter-spacing:-.01em}h2{font
 .pIcon{width:25px;height:25px;flex:none;border:2px solid #6E6E73;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:800;line-height:1;color:#6E6E73}
 .pIcon.pActive{background:#0071E3;border-color:#0071E3;color:#fff}
 .pRing{width:19px;height:19px;border:1.6px solid #fff;border-radius:50%;display:grid;place-items:center;font-size:11px}
-.highlight{outline:3px solid #0071E3;outline-offset:2px}
+.highlight{outline:3px solid #B36A3C;outline-offset:2px;background:#FFF7ED}
+.buildMarker{color:#AEAEB2;font-size:11px;margin:6px 0 0}
 .successSheet{text-align:center;padding-top:18px}.successTitle{font-size:28px;margin:8px 0 14px}.successPickup{font-size:64px;font-weight:800;line-height:1.1;margin:4px 0 10px;letter-spacing:-.02em}.successHint{font-size:16px;font-weight:700;color:#248A3D;margin:14px 0 6px}
 .pickupTabs{display:flex;gap:8px;margin:10px 0}.pickupTab{flex:1;padding:13px;border-radius:999px;border:1px solid #D2D2D7;background:#fff;font-size:16px;font-weight:700;cursor:pointer}.pickupTab.sel{background:#0071E3;color:#fff;border-color:#0071E3}.pickupTab:disabled{opacity:.45}
 .slotGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0}.slot{padding:12px 4px;border-radius:14px;border:1px solid #D2D2D7;background:#fff;font-size:15px;font-weight:600;cursor:pointer}.slot.sel{background:#0071E3;color:#fff;border-color:#0071E3}.slot:disabled{opacity:.35;text-decoration:line-through}.slot.immediate{grid-column:1/-1;background:#E3F2E6;border-color:#248A3D;color:#248A3D;font-size:16px}.slot.immediate.sel{background:#248A3D;color:#fff}.slotEmpty{grid-column:1/-1;text-align:center}
