@@ -53,6 +53,18 @@ type LegacyCardTransfer = { transferred: boolean; stamps?: number; points?: numb
 // LIFF 內建聊天＋取消申請（店主定案：訂單卡或 LINE 傳「取消訂單」只建立申請，店家同意才取消；未付款、未可取餐前可申請）
 type ChatMessage = { id: string; sender: 'customer' | 'system' | 'store'; text: string; createdAt?: number; cancelRequestId?: string; pickupNo?: string };
 type CancelRequest = { id: string; orderId?: string; orderNo?: string; pickupNo?: string; status: 'pending' | 'approved' | 'rejected'; createdAt?: number; decisionNote?: string };
+// 右上角事件動態通知：只顯示最新 10 封，完整紀錄在點數紀錄／我的訂單。
+type NoticeEvent = { id: string; title: string; detail: string; at: number; tab: Tab };
+function eventTime(value: unknown): number {
+  if (typeof value === 'number' && value > 0) return value;
+  if (typeof value === 'string' && value) { const t = new Date(value).getTime(); return Number.isNaN(t) ? 0 : t; }
+  return 0;
+}
+function formatEventTime(at: number) {
+  if (!at) return '';
+  return new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(at));
+}
+const noticesSeenKey = (userId: string) => `omg-liff-v2-notices-seen:${userId}`;
 const CANCEL_REQUEST_LABEL: Record<string, string> = { pending: '待店家確認', approved: '已同意取消', rejected: '店家拒絕取消' };
 function formatTransferDate(value: number | string | undefined) {
   if (value === undefined || value === '') return '';
@@ -82,7 +94,7 @@ const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = 
 // 並存 sessionStorage，登入回來（redirectUri 不能帶參數，否則與 Callback URL
 // 不符被 LINE 擋）再還原到小卡指定的分頁，還原後清除避免之後開首頁又跳舊分頁。
 const ENTRY_KEY = 'omg-liff-v2-entry';
-const BUILD_MARKER = 'Preview 2026-12-16 會員碼・移除重複按鈕與文字碼';
+const BUILD_MARKER = 'Preview 2026-12-16 事件通知鈴鐺・最新10封';
 // 已轉移卡片移除狀態：綁 LINE userId 存 localStorage，換帳號不會誤隱藏；只隱藏已轉移卡，未轉移入口不受影響。
 const legacyCardDismissedKey = (userId: string) => `omg-liff-v2-legacy-card-dismissed:${userId}`;
 function entryParams(): { params: URLSearchParams; fromUrl: boolean } {
@@ -229,7 +241,16 @@ export default function LiffV2() {
   const [payingOrderNo, setPayingOrderNo] = useState('');
   const [voucherQr, setVoucherQr] = useState<{ voucherId: string; dataUrl: string; expiresAt: number } | null>(null);
   const [voucherQrBusy, setVoucherQrBusy] = useState('');
-  const [qr, setQr] = useState<{ dataUrl: string; expiresAt: number } | null>(null);
+  const [qr, setQr] = useState<{ dataUrl: string; expiresAt: number; token: string } | null>(null);
+  const [qrScannedAt, setQrScannedAt] = useState(0);
+  const [qrUsedAt, setQrUsedAt] = useState(0);
+  const [noticesOpen, setNoticesOpen] = useState(false);
+  const [noticesSeenAt, setNoticesSeenAt] = useState(0);
+  const seenPointsRef = useRef<Set<string> | null>(null);
+  const seenOrdersRef = useRef<Map<string, string> | null>(null);
+  const qrTokenRef = useRef('');
+  const qrScannedRef = useRef(0);
+  const qrUsedRef = useRef(0);
   const [now, setNow] = useState(Date.now());
   const [busy, setBusy] = useState(false);
   const [submitting, setSubmitting] = useState(false); // 下單送出中：鎖按鈕與購物車，防連點重複下單
@@ -256,6 +277,13 @@ export default function LiffV2() {
     if (!profile?.userId) { setLegacyCardDismissed(false); return; }
     try { setLegacyCardDismissed(localStorage.getItem(legacyCardDismissedKey(profile.userId)) === '1'); }
     catch { setLegacyCardDismissed(false); }
+  }, [profile?.userId]);
+
+  // 通知已讀時間：綁 LINE 帳號存 localStorage，打開鈴鐺即標記已讀。
+  useEffect(() => {
+    if (!profile?.userId) { setNoticesSeenAt(0); return; }
+    try { setNoticesSeenAt(Number(localStorage.getItem(noticesSeenKey(profile.userId)) || 0)); }
+    catch { setNoticesSeenAt(0); }
   }, [profile?.userId]);
 
   // 小卡深連結：mount 後、liff.init 前先套用 tab/orderNo（effect 依宣告順序執行）。
@@ -330,8 +358,35 @@ export default function LiffV2() {
       postJson('/api/member/legacy-card-transfer/status', { accessToken }),
       postJson('/api/member/chat', { accessToken, action: 'list' }),
     ]);
-    if (p.status === 'fulfilled') setPoints(p.value.points || {});
-    if (o.status === 'fulfilled') setOrders(o.value.orders || []);
+    if (p.status === 'fulfilled') {
+      const nextPoints = (p.value.points || {}) as Points;
+      const ids = Object.keys(nextPoints.entries || {});
+      if (seenPointsRef.current) {
+        const fresh = ids.filter((id) => !seenPointsRef.current!.has(id))
+          .map((id) => nextPoints.entries![id])
+          .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0))[0];
+        if (fresh && Number(fresh.delta) > 0) showToast(`點數入帳 +${fresh.delta} 點`);
+        else if (fresh && Number(fresh.delta) < 0) showToast(`點數異動 ${fresh.delta} 點`);
+      }
+      seenPointsRef.current = new Set(ids);
+      setPoints(nextPoints);
+    }
+    if (o.status === 'fulfilled') {
+      const nextOrders = (o.value.orders || []) as Order[];
+      if (seenOrdersRef.current) {
+        for (const order of nextOrders) {
+          const key = String(order.id || order.orderNo || '');
+          const prev = seenOrdersRef.current.get(key);
+          const statusNow = String(order.status || '');
+          if (key && prev !== undefined && prev !== statusNow && STATUS_LABEL[statusNow]) {
+            showToast(`取餐號 ${order.pickupNo || order.orderNo}：${STATUS_LABEL[statusNow]}`);
+            break;
+          }
+        }
+      }
+      seenOrdersRef.current = new Map(nextOrders.map((order) => [String(order.id || order.orderNo || ''), String(order.status || '')]));
+      setOrders(nextOrders);
+    }
     // 舊集點卡狀態查詢失敗只影響該卡片，不擋點數/訂單等其他功能。
     if (legacy.status === 'fulfilled') { setLegacyCard(legacy.value as LegacyCardTransfer); setLegacyCardError(false); }
     else setLegacyCardError(true);
@@ -406,6 +461,16 @@ export default function LiffV2() {
     return () => { cancelled = true; };
   }, [refreshMember]);
 
+  // 事件通知：登入後每 10 秒重查點數／訂單（頁面隱藏跳過），
+  // 新入點與訂單狀態變化跳提示、鈴鐺未讀數即時更新，不用切分頁。
+  useEffect(() => {
+    if (!profile) return;
+    const t = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshMember();
+    }, 10000);
+    return () => window.clearInterval(t);
+  }, [profile, refreshMember]);
+
   // 進點數兌換／服務分頁時重查（舊卡轉移、訂單進度切分頁就能看到最新狀態）。
   useEffect(() => {
     if ((tab === 'points' || tab === 'service') && profile) void refreshMember();
@@ -431,7 +496,12 @@ export default function LiffV2() {
     try {
       const r = await postJson('/api/member/qr', { accessToken: tokenRef.current, mode: 'member' });
       const dataUrl = await QRCode.toDataURL(r.token, { errorCorrectionLevel: 'M', margin: 2, width: 280, color: { dark: '#181512', light: '#ffffff' } });
-      setQr({ dataUrl, expiresAt: Number(r.expiresAt || Date.now() + 90_000) });
+      if (qrTokenRef.current !== String(r.token)) {
+        qrTokenRef.current = String(r.token);
+        qrScannedRef.current = 0; qrUsedRef.current = 0;
+        setQrScannedAt(0); setQrUsedAt(0);
+      }
+      setQr({ dataUrl, expiresAt: Number(r.expiresAt || Date.now() + 90_000), token: String(r.token) });
     } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '會員碼暫時無法產生，請稍後再試')); }
   }, []);
   useEffect(() => {
@@ -441,6 +511,33 @@ export default function LiffV2() {
     const t = window.setInterval(() => void loadQr(), 60_000);
     return () => window.clearInterval(t);
   }, [tab, loadQr, profile]);
+  // 客人端掃描提示：會員碼分頁每 2 秒查自己這張碼的掃描狀態，
+  // 店員掃描跳「店員已掃描」，結帳入點（used）後重查點數跳入帳提示。
+  useEffect(() => {
+    if (tab !== 'qr' || !qr?.token || !profile) return;
+    let stopped = false;
+    const check = async () => {
+      try {
+        const r = await postJson('/api/member/qr/status', { accessToken: tokenRef.current, token: qr.token });
+        if (stopped) return;
+        if (r.scanned && Number(r.scannedAt) > 0 && !qrScannedRef.current) {
+          qrScannedRef.current = Number(r.scannedAt);
+          setQrScannedAt(Number(r.scannedAt));
+          showToast('店員已掃描');
+        }
+        if (r.used && Number(r.usedAt) > 0 && !qrUsedRef.current) {
+          qrUsedRef.current = Number(r.usedAt);
+          setQrUsedAt(Number(r.usedAt));
+          void refreshMember();
+        }
+      } catch { /* 查詢失敗不打擾客人，下次輪詢再試 */ }
+    };
+    void check();
+    const t = window.setInterval(() => { if (document.visibilityState === 'visible') void check(); }, 2000);
+    return () => { stopped = true; window.clearInterval(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, qr?.token, profile]);
+
   // LINE Pay 是否啟用（後端 env 決定，前端只讀布林）
   useEffect(() => {
     fetch('/api/linepay/status', { cache: 'no-store' })
@@ -669,6 +766,48 @@ export default function LiffV2() {
   const entries = Object.entries(points?.entries || {}).sort((a, b) => Number(b[1].createdAt || 0) - Number(a[1].createdAt || 0)).slice(0, 20);
   const vouchers = Object.entries(points?.rewardVouchers || {}).filter(([, v]) => v.status === 'issued');
   const qrLeft = qr ? Math.max(0, Math.ceil((qr.expiresAt - now) / 1000)) : 0;
+  // 事件動態：點數異動／兌換券／訂單／取消申請／舊卡轉移／會員碼掃描，最新 10 封。
+  const noticeEvents: NoticeEvent[] = (() => {
+    const list: NoticeEvent[] = [];
+    for (const [id, e] of Object.entries(points?.entries || {})) {
+      const delta = Number(e.delta || 0);
+      list.push({
+        id: `points-${id}`,
+        title: delta > 0 ? `點數入帳 +${delta} 點` : delta < 0 ? `點數異動 ${delta} 點` : '點數異動',
+        detail: `${e.sourceLabel || e.type || '點數異動'}${e.orderNo ? `・${e.orderNo}` : ''}`,
+        at: eventTime(e.createdAt), tab: 'points',
+      });
+    }
+    for (const [id, v] of Object.entries(points?.rewardVouchers || {})) {
+      list.push({ id: `voucher-${id}`, title: '兌換券', detail: `${v.title || '兌換券'}${v.status === 'issued' ? '・可使用' : ''}`, at: eventTime(v.issuedAt), tab: 'points' });
+    }
+    for (const o of orders) {
+      const at = Math.max(eventTime(o.updatedAt), eventTime(o.createdAt), eventTime(o.time), eventTime(o.date));
+      list.push({
+        id: `order-${o.id || o.orderNo}-${o.status || ''}`,
+        title: `訂單${STATUS_LABEL[String(o.status || '')] || o.status || ''}`,
+        detail: `取餐號 ${o.pickupNo || o.orderNo}・$${o.total ?? ''}`,
+        at, tab: 'service',
+      });
+    }
+    for (const r of cancelRequests) {
+      list.push({ id: `cancel-${r.id}-${r.status}`, title: `取消申請：${CANCEL_REQUEST_LABEL[r.status] || r.status}`, detail: `取餐號 ${r.pickupNo || r.orderNo || ''}`, at: eventTime(r.createdAt), tab: 'service' });
+    }
+    if (legacyCard?.transferred) {
+      list.push({ id: 'legacy-transfer', title: '舊集點卡已轉移', detail: `${legacyCard.stamps ?? 0} 章 = ${legacyCard.points ?? 0} 點`, at: eventTime(legacyCard.transferredAt), tab: 'points' });
+    }
+    if (qrScannedAt) list.push({ id: `qr-scan-${qrScannedAt}`, title: '店員已掃描會員碼', detail: '結帳完成後點數自動入帳', at: qrScannedAt, tab: 'qr' });
+    if (qrUsedAt) list.push({ id: `qr-used-${qrUsedAt}`, title: '會員碼已核銷', detail: '點數入帳請看點數紀錄', at: qrUsedAt, tab: 'points' });
+    return list.filter((e) => e.at > 0).sort((a, b) => b.at - a.at).slice(0, 10);
+  })();
+  const unreadNotices = profile ? noticeEvents.filter((e) => e.at > noticesSeenAt).length : 0;
+  const openNotices = () => {
+    setNoticesOpen(true);
+    void refreshMember();
+    const seenAt = Date.now();
+    setNoticesSeenAt(seenAt);
+    if (profile?.userId) { try { localStorage.setItem(noticesSeenKey(profile.userId), String(seenAt)); } catch { /* ignore */ } }
+  };
 
   return (
     <main className="liffv2">
@@ -676,7 +815,13 @@ export default function LiffV2() {
       <header className="pageHead">
         <div className="pageHeadRow">
           <p className="kicker">{PAGE_HEAD[tab].kicker}</p>
-          <span className={`shop ${shop.isOpen ? 'open' : 'closed'}`}>{shop.isOpen ? '營業中' : '休息中'}</span>
+          <span className="headActions">
+            <span className={`shop ${shop.isOpen ? 'open' : 'closed'}`}>{shop.isOpen ? '營業中' : '休息中'}</span>
+            <button type="button" className="bellBtn" aria-label={unreadNotices ? `事件通知，${unreadNotices} 封未讀` : '事件通知'} onClick={openNotices}>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9" /><path d="M10 20a2.2 2.2 0 0 0 4 0" /></svg>
+              {unreadNotices > 0 && <span className="bellBadge">{unreadNotices > 9 ? '9+' : unreadNotices}</span>}
+            </button>
+          </span>
         </div>
         <h1>{tab === 'home' && profile ? `${profile.displayName}，今天想吃什麼？` : PAGE_HEAD[tab].title}</h1>
         {PAGE_HEAD[tab].desc && <p className="pageDesc">{PAGE_HEAD[tab].desc}</p>}
@@ -684,6 +829,27 @@ export default function LiffV2() {
       </header>
       {status && <div className="notice"><p>{status}</p>{needsLogin && <button className="loginBtn" onClick={manualLogin}>使用 LINE 登入</button>}</div>}
       {toast && <div className="toast">{toast}</div>}
+      {noticesOpen && (
+        <div className="sheetWrap" onClick={() => setNoticesOpen(false)}>
+          <div className="sheet noticeSheet" role="dialog" aria-modal="true" aria-label="事件通知" onClick={(e) => e.stopPropagation()}>
+            <div className="sheetHandle" aria-hidden="true" />
+            <h2>事件通知</h2>
+            <p className="muted">最新 10 封・完整紀錄在點數紀錄與我的訂單</p>
+            <div className="sheetBody">
+              {!profile ? <p className="muted center">登入 LINE 後顯示掃描、入點與訂單動態。</p>
+                : noticeEvents.length ? noticeEvents.map((e) => (
+                  <button key={e.id} type="button" className="noticeItem" onClick={() => { setNoticesOpen(false); setTab(e.tab); }}>
+                    <span className="noticeItemBody"><strong>{e.title}</strong><span className="muted">{e.detail}</span></span>
+                    <span className="noticeTime">{formatEventTime(e.at)}</span>
+                  </button>
+                )) : <p className="muted center">目前沒有事件動態。</p>}
+            </div>
+            <div className="sheetFooter">
+              <button className="btn big sheetCancel" onClick={() => setNoticesOpen(false)}>關閉</button>
+            </div>
+          </div>
+        </div>
+      )}
       {submitting && (
         <div className="submittingWrap" role="alertdialog" aria-live="assertive" aria-label="訂單正在送出">
           <div className="submittingCard">
@@ -880,7 +1046,7 @@ export default function LiffV2() {
             </article>))}</>}
           <h2>點數紀錄</h2>
           {entries.length ? entries.map(([id, e]) => (
-            <article key={id} className="card row"><span>{e.sourceLabel || e.type || '點數異動'}{e.orderNo ? `・${e.orderNo}` : ''}</span>
+            <article key={id} className="card row"><span>{e.sourceLabel || e.type || '點數異動'}{e.orderNo ? `・${e.orderNo}` : ''}{e.createdAt ? <span className="muted">・{formatEventTime(eventTime(e.createdAt))}</span> : null}</span>
               <strong className={Number(e.delta) >= 0 ? 'plus' : 'minus'}>{Number(e.delta) >= 0 ? '+' : ''}{e.delta}</strong></article>
           )) : <p className="muted">尚無點數紀錄</p>}
         </section>
@@ -891,6 +1057,8 @@ export default function LiffV2() {
           <article className="card center qrCard">
             {qr ? <img src={qr.dataUrl} alt="會員碼" width={240} height={240} /> : <p className="muted">{profile ? '會員碼產生中…' : '登入 LINE 後自動產生會員碼'}</p>}
             <p className="muted">{profile?.memberNo ? `會員編號 ${profile.memberNo}・` : ''}{qrLeft} 秒後自動刷新</p>
+            {qrUsedAt ? <p className="scanPrompt">✓ 已核銷，點數入帳請看點數紀錄</p>
+              : qrScannedAt ? <p className="scanPrompt">✓ 店員已掃描，結帳完成後點數自動入帳</p> : null}
             <p><strong>{balance} 點</strong></p>
             <button className="btn" onClick={() => void loadQr()}>立即刷新</button>
           </article>
@@ -1218,5 +1386,16 @@ button.chip{cursor:pointer}
 .chatInputRow{display:flex;gap:8px;align-items:stretch}
 .chatInput{flex:1;min-width:0}
 .chatSend{flex:none;min-height:48px}
+.headActions{display:flex;align-items:center;gap:8px;flex:none}
+.bellBtn{position:relative;width:44px;height:44px;min-height:44px;border:1px solid rgba(255,255,255,.35);border-radius:999px;background:rgba(255,255,255,.12);color:#fff;display:grid;place-items:center;cursor:pointer;padding:0}
+.bellBadge{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:var(--terracotta);color:#fff;font-size:12px;font-weight:800;display:grid;place-items:center;border:2px solid var(--forest)}
+.noticeSheet h2{margin-bottom:4px}
+.noticeSheet .sheetBody{display:flex;flex-direction:column;gap:8px}
+.noticeItem{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;min-height:56px;text-align:left;background:#fff;border:1px solid rgba(31,41,37,.08);border-radius:14px;padding:12px 14px;cursor:pointer;color:var(--ink)}
+.noticeItemBody{display:flex;flex-direction:column;gap:2px;min-width:0}
+.noticeItemBody strong{font-size:16px;line-height:1.35}
+.noticeItemBody .muted{font-size:13px}
+.noticeTime{flex:none;color:rgba(31,41,37,.45);font-size:13px;white-space:nowrap}
+.scanPrompt{display:inline-block;background:var(--mist);color:var(--forest);font-weight:700;border-radius:999px;padding:9px 16px;margin:10px 0 0;font-size:15px;line-height:1.4}
 @media (max-width:380px){.nav button{font-size:12px}.liffv2 h1{font-size:25px}.balance{font-size:60px}.grid2{gap:10px}.productName{font-size:16px}.productRow{gap:12px;padding:14px}.productTile{width:72px;height:72px;font-size:36px}.productBtn{min-width:92px;padding:11px 14px}.slotGrid{grid-template-columns:repeat(3,1fr)}}
 `;
