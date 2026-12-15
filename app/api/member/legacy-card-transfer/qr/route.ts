@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { adminDatabaseRef } from '@/lib/firebase-admin';
+import { adminDatabaseRef, firebaseDatabaseHost } from '@/lib/firebase-admin';
 import { getLineMember } from '@/lib/member-points';
 
 export const runtime = 'nodejs';
@@ -80,6 +80,19 @@ export async function POST(request: Request) {
       if (result.committed) token = candidate;
     }
     if (!token) throw new Error('轉移驗證碼產生失敗，請稍後再試');
+
+    // 寫入後 read-back：確認節點真的存在且身分一致，才回 success。
+    // POS 端曾回 qr_not_found，疑 env databaseURL 指向不同 DB 或寫入未落地；
+    // log 只記 DB host 與 token 前 6 碼（不 log 全 token），供與 POS 端對照。
+    const dbHost = firebaseDatabaseHost();
+    const tokenPrefix = token.slice(0, 6);
+    const readBack = await adminDatabaseRef(`pos/transferQr/${token}`).get();
+    const saved = readBack.val() as { lineUserId?: unknown; memberKey?: unknown } | null;
+    if (!readBack.exists() || saved?.lineUserId !== userId || saved?.memberKey !== memberKey) {
+      console.error('[legacy-card-transfer/qr] read-back failed', { dbHost, tokenPrefix, exists: readBack.exists() });
+      throw new Error('轉移驗證碼寫入確認失敗，請稍後再試');
+    }
+    console.info('[legacy-card-transfer/qr] token written', { dbHost, tokenPrefix });
 
     return NextResponse.json(
       {

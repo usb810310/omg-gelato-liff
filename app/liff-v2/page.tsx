@@ -73,7 +73,7 @@ const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = 
 // 並存 sessionStorage，登入回來（redirectUri 不能帶參數，否則與 Callback URL
 // 不符被 LINE 擋）再還原到小卡指定的分頁，還原後清除避免之後開首頁又跳舊分頁。
 const ENTRY_KEY = 'omg-liff-v2-entry';
-const BUILD_MARKER = 'Preview 2026-12-15 舊集點卡轉移驗證QR';
+const BUILD_MARKER = 'Preview 2026-12-15 轉移QR read-back＋文字碼';
 function entryParams(): { params: URLSearchParams; fromUrl: boolean } {
   const params = new URLSearchParams();
   if (typeof window === 'undefined') return { params, fromUrl: false };
@@ -199,7 +199,7 @@ export default function LiffV2() {
   const [points, setPoints] = useState<Points | null>(null);
   const [legacyCard, setLegacyCard] = useState<LegacyCardTransfer | null>(null);
   const [legacyCardError, setLegacyCardError] = useState(false);
-  const [transferQr, setTransferQr] = useState<{ dataUrl: string; expiresAt: number } | null>(null);
+  const [transferQr, setTransferQr] = useState<{ dataUrl: string; content: string; expiresAt: number } | null>(null);
   const [transferQrBusy, setTransferQrBusy] = useState(false);
   const [orders, setOrders] = useState<Order[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -502,7 +502,7 @@ export default function LiffV2() {
       const r = await postJson('/api/member/legacy-card-transfer/qr', { accessToken: tokenRef.current });
       const content = typeof r.qrContent === 'string' && r.qrContent ? r.qrContent : `OMG-TRANSFER:${r.token}`;
       const dataUrl = await QRCode.toDataURL(content, { errorCorrectionLevel: 'M', margin: 2, width: 280, color: { dark: '#181512', light: '#ffffff' } });
-      setTransferQr({ dataUrl, expiresAt: Number(r.expiresAt || Date.now() + 90_000) });
+      setTransferQr({ dataUrl, content, expiresAt: Number(r.expiresAt || Date.now() + 90_000) });
     } catch (e) {
       setTransferQr(null);
       showToast(friendlyError(e instanceof Error ? e.message : '', '轉移驗證碼產生失敗，請稍後再試'));
@@ -711,6 +711,20 @@ export default function LiffV2() {
                   <div className="center">
                     <img src={transferQr.dataUrl} alt="舊集點卡轉移驗證碼" width={220} height={220} />
                     <p className="muted">請店員掃描驗證・{Math.max(0, Math.ceil((transferQr.expiresAt - now) / 1000))} 秒後失效</p>
+                    <p className="muted">同一台手機無法掃碼時，複製下方文字碼，貼到 POS 手動輸入：</p>
+                    <input className="input" readOnly value={transferQr.content} aria-label="轉移驗證文字碼"
+                      style={{ fontSize: 12, textAlign: 'center' }}
+                      onFocus={(e) => e.currentTarget.select()} />
+                    <button className="btn" style={{ marginTop: 8 }} onClick={() => {
+                      const text = transferQr.content;
+                      if (navigator.clipboard?.writeText) {
+                        void navigator.clipboard.writeText(text)
+                          .then(() => showToast('文字碼已複製'))
+                          .catch(() => showToast('複製失敗，請長按上方文字碼手動複製'));
+                      } else {
+                        showToast('請長按上方文字碼手動複製');
+                      }
+                    }}>複製文字碼</button>
                     <button className="btn" disabled={transferQrBusy} onClick={() => void showTransferQr()}>
                       {transferQrBusy ? '產生中…' : '重新產生驗證碼'}</button>
                   </div>
