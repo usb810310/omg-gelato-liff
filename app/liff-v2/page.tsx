@@ -1,0 +1,1401 @@
+'use client';
+
+// OMG LIFF v2：五分頁導航（首頁/點數兌換/會員碼/服務/會員中心），接現有後端 API。
+// 視覺：店主上傳規範 token（ink #1f2925／forest #173f35／terracotta #d96f3d／paper #f6f5f0／mist #e8ebe5、soft shadow、Inter+Noto Sans TC、mobile-first、safe-area、分類水平導覽、Bottom Sheet、購物車固定底部 CTA、tap target ≥44px、focus ring terracotta）；功能與真資料不變。
+// 資料來源：RTDB todayFlavors/businessHours/announcements（公開讀）＋ /api/*（LINE token 驗證）。
+// 取餐時間還原舊版設定：今天/明天、30 分鐘時段、營業時間連動、立即取餐。
+// LINE Pay：/api/linepay/status 啟用時顯示線上付款選項，付款成功後端自動入點。
+// 小卡深連結：?tab=service&orderNo=...（查看訂單）、?tab=qr（會員碼；舊 ?tab=payment 亦相容）。
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import liff from '@line/liff';
+import QRCode from 'qrcode';
+import { getApp, getApps, initializeApp } from 'firebase/app';
+import { getDatabase, onValue, ref } from 'firebase/database';
+import { getShopStatus, type BusinessHours } from '@/lib/business-hours';
+import { MEMBER_REWARD_OPTIONS } from '@/lib/member-rewards';
+
+const firebaseConfig = {
+  apiKey: 'AIzaSyDvzZKr2x3TGeOFZGisKKXjbYH00DLVhKg',
+  authDomain: 'omg-menu-5761a.firebaseapp.com',
+  databaseURL: 'https://omg-menu-5761a-default-rtdb.asia-southeast1.firebasedatabase.app',
+  projectId: 'omg-menu-5761a',
+  storageBucket: 'omg-menu-5761a.firebasestorage.app',
+  messagingSenderId: '193209930119',
+  appId: '1:193209930119:web:d9216165be9ef6c0bcc322',
+};
+
+const LIFF_ID = '2011536222-v4OvTSup';
+// 舊集點卡轉移時開啟集點卡給店員即時核對章數（防截圖/假卡）。
+// 預設綁店主提供的 OMG 官方集點卡分享連結，直達集點卡；
+// 日後換卡可用 NEXT_PUBLIC_LINE_REWARD_CARD_URL 覆寫（需重新部署才生效）。
+const LINE_REWARD_CARD_URL = process.env.NEXT_PUBLIC_LINE_REWARD_CARD_URL?.trim() || 'https://liff.line.me/1654883656-XqwKRkd4/accounts/585fychj/shopcards/01KT5ZGNS67H7NTGAAG22XV9C4?utm_source=LINE&utm_medium=shopcard&utm_campaign=url_share';
+// 已註冊 LINE Login Callback URL 的網域：外部瀏覽器也可自動登入。
+// 其他 Preview 網域未註冊，自動登入會被 LINE 回 400，維持訪客瀏覽＋手動按鈕。
+const AUTO_LOGIN_ORIGINS = new Set([
+  'https://omg-gelato-omg-liff.vercel.app',
+  'https://omg-gelato-git-feat-liff-v2-five-tab-omg-liff.vercel.app',
+]);
+// 克數標示（店主截圖確認）：獨享杯 100g ±／雙重奏 140g ±／分享盒 500g ±。
+const PRODUCTS = [
+  { name: 'OMG獨享杯', price: 100, grams: 100, flavorCount: 1, points: 10, allowDuplicate: false, desc: '任選 1 種口味', note: '' },
+  { name: 'OMG雙重奏', price: 120, grams: 140, flavorCount: 2, points: 12, allowDuplicate: true, desc: '任選 2 種口味，可同口味', note: '' },
+  { name: 'OMG分享盒', price: 420, grams: 500, flavorCount: 3, points: 0, allowDuplicate: false, desc: '任選 3 種口味', note: '大容量分享最划算' },
+] as const;
+
+type Tab = 'home' | 'points' | 'qr' | 'service' | 'member';
+type Flavor = { id: string; name: string; soldOut: boolean; sortOrder: number };
+type CartItem = { name: string; price: number; qty: number; flavors: string[]; points: number };
+type Order = Record<string, unknown> & { id?: string; orderNo?: string; pickupNo?: string; status?: string; total?: number; payment?: string; paymentStatus?: string; paymentMethod?: string; pickupDate?: string; pickupTime?: string; items?: Array<{ name?: string; qty?: number; flavorDisplay?: string }> };
+type Points = { balance?: number; entries?: Record<string, { delta?: number; type?: string; sourceLabel?: string; createdAt?: number; orderNo?: string }>; rewardVouchers?: Record<string, { id?: string; title?: string; pointsCost?: number; status?: string; issuedAt?: number }> };
+// 舊官方集點卡轉移狀態（唯讀）：由 POS 店員核對章數後寫入，客人不能自己領點。
+type LegacyCardTransfer = { transferred: boolean; stamps?: number; points?: number; transferredAt?: number | string; balance?: number };
+// LIFF 內建聊天＋取消申請（店主定案：訂單卡或 LINE 傳「取消訂單」只建立申請，店家同意才取消；未付款、未可取餐前可申請）
+type ChatMessage = { id: string; sender: 'customer' | 'system' | 'store'; text: string; createdAt?: number; cancelRequestId?: string; pickupNo?: string };
+type CancelRequest = { id: string; orderId?: string; orderNo?: string; pickupNo?: string; status: 'pending' | 'approved' | 'rejected'; createdAt?: number; decisionNote?: string };
+// 右上角事件動態通知：只顯示最新 10 封，完整紀錄在點數紀錄／我的訂單。
+type NoticeEvent = { id: string; title: string; detail: string; at: number; tab: Tab };
+function eventTime(value: unknown): number {
+  if (typeof value === 'number' && value > 0) return value;
+  if (typeof value === 'string' && value) { const t = new Date(value).getTime(); return Number.isNaN(t) ? 0 : t; }
+  return 0;
+}
+function formatEventTime(at: number) {
+  if (!at) return '';
+  return new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(at));
+}
+const noticesSeenKey = (userId: string) => `omg-liff-v2-notices-seen:${userId}`;
+const CANCEL_REQUEST_LABEL: Record<string, string> = { pending: '待店家確認', approved: '已同意取消', rejected: '店家拒絕取消' };
+function formatTransferDate(value: number | string | undefined) {
+  if (value === undefined || value === '') return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+}
+
+const STATUS_LABEL: Record<string, string> = {
+  waiting_accept: '待接單', pending: '待接單', accepted: '已接單', preparing: '製作中',
+  ready: '可取餐', completed: '已完成', cancelled: '已取消', rejected: '已拒單', voided: '已作廢',
+};
+
+const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = {
+  home: { kicker: 'OMG! ON MY GELATO', title: '今天想吃什麼口味？', desc: '今日口味每日新鮮上架，線上點餐到店取餐。' },
+  points: { kicker: 'POINTS', title: '點數兌換', desc: '' },
+  qr: { kicker: 'MEMBER CODE', title: '會員碼', desc: '出示給店員掃碼，同一碼可用於集點、兌換券核銷與取餐。' },
+  service: { kicker: 'SERVICE', title: '服務', desc: '訂單狀態、與店家對話、許願池與門市資訊。' },
+  member: { kicker: 'MEMBER CENTER', title: '會員中心', desc: '你的點數與兌換券。' },
+};
+
+
+// ---- 深連結解析（小卡 / LINE Pay 回跳）----
+// 直接參數：/liff-v2?tab=service&orderNo=WEB-XXX、?tab=qr（舊 ?tab=payment 亦可）
+// LIFF URL 參數會被包進 liff.state（例如 %2F%3Ftab%3Dservice），一併解析；
+// liff.init 的二次跳轉或登入跳轉可能吃掉 query，因此 mount 後、init 前先解析，
+// 並存 sessionStorage，登入回來（redirectUri 不能帶參數，否則與 Callback URL
+// 不符被 LINE 擋）再還原到小卡指定的分頁，還原後清除避免之後開首頁又跳舊分頁。
+const ENTRY_KEY = 'omg-liff-v2-entry';
+const BUILD_MARKER = 'Preview 2026-12-16 事件通知鈴鐺・最新10封';
+// 已轉移卡片移除狀態：綁 LINE userId 存 localStorage，換帳號不會誤隱藏；只隱藏已轉移卡，未轉移入口不受影響。
+const legacyCardDismissedKey = (userId: string) => `omg-liff-v2-legacy-card-dismissed:${userId}`;
+function entryParams(): { params: URLSearchParams; fromUrl: boolean } {
+  const params = new URLSearchParams();
+  if (typeof window === 'undefined') return { params, fromUrl: false };
+  const merge = (raw: string) => {
+    const q = raw.includes('?') ? raw.slice(raw.indexOf('?') + 1) : raw.replace(/^\//, '');
+    new URLSearchParams(q).forEach((v, k) => { if (!params.has(k)) params.set(k, v); });
+  };
+  merge(window.location.search);
+  const state = params.get('liff.state');
+  if (state) { try { merge(decodeURIComponent(state)); } catch { merge(state); } }
+  if (window.location.hash.includes('tab=')) merge(window.location.hash);
+  const fromUrl = params.has('tab') || params.has('orderNo') || params.has('payment');
+  if (!fromUrl) {
+    try { const saved = sessionStorage.getItem(ENTRY_KEY); if (saved) merge(saved); } catch { /* ignore */ }
+  }
+  return { params, fromUrl };
+}
+function tabFromParam(value: string | null): Tab | null {
+  if (value === 'home' || value === 'points' || value === 'service' || value === 'member') return value;
+  if (value === 'qr' || value === 'member-code' || value === 'membercode' || value === 'payment' || value === 'payment-code' || value === 'paycode') return 'qr';
+  if (value === 'orders' || value === 'order') return 'service';
+  if (value === 'redeem' || value === 'rewards') return 'points';
+  return null;
+}
+
+// ---- 取餐時段（與舊版 public/menu + 後端 validatePickupSlot 同規則）----
+// 今天/明天兩天、30 分鐘為單位、時段由 businessHours（週排程+特殊日期+shopMode）決定、
+// 今天已過時段不可選、營業中可選「立即取餐」。無額外提前量（與舊版相同）。
+type PickupDay = 'today' | 'tomorrow';
+function taipeiClock(offsetDays = 0, at = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
+    weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date(at.getTime() + offsetDays * 86400000));
+  const get = (t: string) => parts.find((x) => x.type === t)?.value || '';
+  return {
+    dayKey: get('weekday').toLowerCase().slice(0, 3),
+    dateKey: `${get('year')}-${get('month')}-${get('day')}`,
+    minutes: Number(get('hour')) * 60 + Number(get('minute')),
+  };
+}
+function toMinutes(t: string) { const [h, m] = String(t).split(':').map(Number); return h * 60 + m; }
+function daySchedule(hours: BusinessHours | null, day: PickupDay, at = new Date()) {
+  const clock = taipeiClock(day === 'tomorrow' ? 1 : 0, at);
+  const weekly = { open: true, start: '13:00', end: '20:00', ...((hours as Record<string, unknown> | null)?.[clock.dayKey] as object || {}) } as { open?: boolean; start?: string; end?: string };
+  const special = hours?.specialDates?.[clock.dateKey];
+  return { clock, schedule: special ? { ...weekly, ...special, isSpecial: true } : { ...weekly, isSpecial: false } };
+}
+function pickupSlots(hours: BusinessHours | null, day: PickupDay, at = new Date()): Array<{ slot: string; disabled: boolean }> {
+  if (!hours) return [];
+  const mode = hours.shopMode || (hours.shopClosed ? 'off' : 'auto');
+  if (mode === 'off') return [];
+  if (mode === 'closed' && day === 'today') return [];
+  const { clock, schedule } = daySchedule(hours, day, at);
+  if (schedule.isSpecial && schedule.open === false) return [];
+  const forcedOpen = mode === 'open' && day === 'today' && !schedule.isSpecial;
+  if (!schedule.open && !forcedOpen) return [];
+  const nowMinutes = taipeiClock(0, at).minutes;
+  const slots: Array<{ slot: string; disabled: boolean }> = [];
+  for (let m = toMinutes(schedule.start || '13:00'); m <= toMinutes(schedule.end || '20:00'); m += 30) {
+    slots.push({ slot: `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`, disabled: day === 'today' && m <= nowMinutes });
+  }
+  void clock;
+  return slots;
+}
+function canImmediatePickup(hours: BusinessHours | null, at = new Date()) {
+  if (!hours) return false;
+  const mode = hours.shopMode || (hours.shopClosed ? 'off' : 'auto');
+  if (mode === 'off' || mode === 'closed') return false;
+  const { schedule } = daySchedule(hours, 'today', at);
+  if (schedule.isSpecial && schedule.open === false) return false;
+  const forcedOpen = mode === 'open' && !schedule.isSpecial;
+  if (!schedule.open && !forcedOpen) return false;
+  const minutes = taipeiClock(0, at).minutes;
+  return minutes >= toMinutes(schedule.start || '13:00') && minutes < toMinutes(schedule.end || '20:00');
+}
+function pickupDayAvailable(hours: BusinessHours | null, day: PickupDay, at = new Date()) {
+  return pickupSlots(hours, day, at).some((s) => !s.disabled) || (day === 'today' && canImmediatePickup(hours, at));
+}
+
+function NavIcon({ tab, active }: { tab: Tab; active: boolean }) {
+  const common = { width: 24, height: 24, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true };
+  if (tab === 'home') return <svg {...common}><path d="M3 11.5 12 4l9 7.5" /><path d="M5.5 10v9h13v-9" /><path d="M9.5 19v-5h5v5" /></svg>;
+  if (tab === 'points') return active
+    ? <span className="pIcon pActive"><span className="pRing">P</span></span>
+    : <span className="pIcon">P</span>;
+  if (tab === 'qr') return <svg {...common}><circle cx="12" cy="12" r="8.5" /><path d="M12 7v10M15 9.2c-.6-.8-1.7-1.2-3-1.2-1.7 0-3 .9-3 2.1 0 2.9 6 1.5 6 4 0 1.2-1.3 2.1-3 2.1-1.3 0-2.4-.5-3-1.3" /></svg>;
+  if (tab === 'service') return <svg {...common}><path d="M4 16a8 8 0 0 1 16 0" /><path d="M2.5 16h19" /><path d="M12 8V6.5" /></svg>;
+  return <svg {...common}><circle cx="12" cy="8" r="3.6" /><path d="M5 20c1.4-3.2 4-4.8 7-4.8s5.6 1.6 7 4.8" /></svg>;
+}
+
+function db() {
+  const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
+  return getDatabase(app);
+}
+const TECHNICAL_ERROR = /SDK|FIREBASE|_JSON|PRIVATE_KEY|SERVICE_ACCOUNT|process\.env|stack|undefined|null|TypeError|ReferenceError/i;
+function friendlyError(message: unknown, fallback = '連線失敗，請稍後再試') {
+  const text = typeof message === 'string' ? message : '';
+  if (!text || TECHNICAL_ERROR.test(text) || text.length > 60) {
+    if (text) console.error('[liff-v2]', text);
+    return fallback;
+  }
+  return text;
+}
+async function postJson(path: string, body: unknown) {
+  const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store' });
+  const result = await res.json().catch(() => ({}));
+  if (!res.ok || !result.success) throw new Error(friendlyError(result.error));
+  return result;
+}
+
+export default function LiffV2() {
+  // 深連結在 mount 後解析（SSR 沒有 window，useState initializer 讀 query
+  // 會與 server HTML 不一致造成 hydration 問題、參數被丟掉回首頁）。
+  const [tab, setTab] = useState<Tab>('home');
+  const [highlightOrderNo, setHighlightOrderNo] = useState('');
+  const [paymentResult, setPaymentResult] = useState('');
+  const entryRef = useRef<URLSearchParams>(new URLSearchParams());
+  const [profile, setProfile] = useState<{ userId: string; displayName: string; pictureUrl?: string; memberNo?: string } | null>(null);
+  const [status, setStatus] = useState('載入中…');
+  const [flavors, setFlavors] = useState<Flavor[]>([]);
+  const [hours, setHours] = useState<BusinessHours | null>(null);
+  const [points, setPoints] = useState<Points | null>(null);
+  const [legacyCard, setLegacyCard] = useState<LegacyCardTransfer | null>(null);
+  const [legacyCardError, setLegacyCardError] = useState(false);
+  const [legacyCardDismissed, setLegacyCardDismissed] = useState(false);
+  const [confirmRemoveLegacyCard, setConfirmRemoveLegacyCard] = useState(false);
+  const [transferQr, setTransferQr] = useState<{ dataUrl: string; token: string; expiresAt: number } | null>(null);
+  // 店員掃描驗證後才顯示「開始轉移」：未掃描前客人看不到按鈕與用途說明（店主定案，防破解）。
+  const [transferScanned, setTransferScanned] = useState<{ claimExpiresAt: number } | null>(null);
+  const [transferClaimExpired, setTransferClaimExpired] = useState(false);
+  const [transferQrBusy, setTransferQrBusy] = useState(false);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [picking, setPicking] = useState<(typeof PRODUCTS)[number] | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [pickupDay, setPickupDay] = useState<PickupDay>('today');
+  const [pickupSlot, setPickupSlot] = useState(''); // 'immediate' 或 'H:MM'（30 分鐘時段）
+  const [customerNote, setCustomerNote] = useState('');
+  const [payMethod, setPayMethod] = useState<'onsite' | 'linepay'>('onsite');
+  const [linePayEnabled, setLinePayEnabled] = useState<boolean | null>(null);
+  const [payingOrderNo, setPayingOrderNo] = useState('');
+  const [voucherQr, setVoucherQr] = useState<{ voucherId: string; dataUrl: string; expiresAt: number } | null>(null);
+  const [voucherQrBusy, setVoucherQrBusy] = useState('');
+  const [qr, setQr] = useState<{ dataUrl: string; expiresAt: number; token: string } | null>(null);
+  const [qrScannedAt, setQrScannedAt] = useState(0);
+  const [qrUsedAt, setQrUsedAt] = useState(0);
+  const [noticesOpen, setNoticesOpen] = useState(false);
+  const [noticesSeenAt, setNoticesSeenAt] = useState(0);
+  const seenPointsRef = useRef<Set<string> | null>(null);
+  const seenOrdersRef = useRef<Map<string, string> | null>(null);
+  const qrTokenRef = useRef('');
+  const qrScannedRef = useRef(0);
+  const qrUsedRef = useRef(0);
+  const [now, setNow] = useState(Date.now());
+  const [busy, setBusy] = useState(false);
+  const [submitting, setSubmitting] = useState(false); // 下單送出中：鎖按鈕與購物車，防連點重複下單
+  const submittingRef = useRef(false);
+  const idempotencyRef = useRef<{ signature: string; key: string }>({ signature: '', key: '' });
+  const [needsLogin, setNeedsLogin] = useState(false);
+  const [toast, setToast] = useState('');
+  const [orderSuccess, setOrderSuccess] = useState<{ pickupNo: string; pickupLabel: string; points: number; inClient: boolean } | null>(null);
+  const [closeCountdown, setCloseCountdown] = useState(0);
+  const closeTimerRef = useRef<number | null>(null);
+  const [wish, setWish] = useState('');
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [cancelRequests, setCancelRequests] = useState<CancelRequest[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [chatBusy, setChatBusy] = useState(false);
+  const chatBoxRef = useRef<HTMLDivElement | null>(null);
+  const [memberForm, setMemberForm] = useState({ name: '', phone: '', birthday: '', email: '' });
+  const [profileReward, setProfileReward] = useState<{ points: number; claimed: boolean }>({ points: 20, claimed: false });
+  const [savingProfile, setSavingProfile] = useState(false);
+  const tokenRef = useRef('');
+
+  // 讀取此 LINE 帳號是否已手動移除「已轉移」卡片（重新整理/重開 LIFF 不再顯示）。
+  useEffect(() => {
+    if (!profile?.userId) { setLegacyCardDismissed(false); return; }
+    try { setLegacyCardDismissed(localStorage.getItem(legacyCardDismissedKey(profile.userId)) === '1'); }
+    catch { setLegacyCardDismissed(false); }
+  }, [profile?.userId]);
+
+  // 通知已讀時間：綁 LINE 帳號存 localStorage，打開鈴鐺即標記已讀。
+  useEffect(() => {
+    if (!profile?.userId) { setNoticesSeenAt(0); return; }
+    try { setNoticesSeenAt(Number(localStorage.getItem(noticesSeenKey(profile.userId)) || 0)); }
+    catch { setNoticesSeenAt(0); }
+  }, [profile?.userId]);
+
+  // 小卡深連結：mount 後、liff.init 前先套用 tab/orderNo（effect 依宣告順序執行）。
+  useEffect(() => {
+    const { params, fromUrl } = entryParams();
+    entryRef.current = params;
+    const target = tabFromParam(params.get('tab'));
+    if (target) setTab(target);
+    else if (params.get('orderNo') || params.get('orderId')) setTab('service');
+    setHighlightOrderNo(params.get('orderNo') || params.get('orderId') || '');
+    setPaymentResult(params.get('payment') || '');
+    try {
+      if (fromUrl && (params.get('tab') || params.get('orderNo'))) {
+        sessionStorage.setItem(ENTRY_KEY, params.toString());
+      } else if (!fromUrl) {
+        sessionStorage.removeItem(ENTRY_KEY);
+      }
+    } catch { /* ignore */ }
+  }, []);
+
+  const shop = useMemo(() => getShopStatus(hours, new Date(now)), [hours, now]);
+  const balance = Math.max(0, points?.balance ?? 0);
+  // 總點數一直累積、不封頂不歸零；進度條以 100 點為一循環顯示目前段
+  // （餘數/100），兌換扣點後餘額保留，下方券依各自成本判斷可否兌換。
+  const segmentPoints = balance % 100;
+  const cartTotal = cart.reduce((s, i) => s + i.price * i.qty, 0);
+  const cartPoints = cart.reduce((s, i) => s + i.points * i.qty, 0);
+  // 取餐時段（舊版規則）：今天/明天、30 分鐘、營業時間連動、立即取餐
+  const slotsToday = useMemo(() => pickupSlots(hours, 'today', new Date(now)), [hours, now]);
+  const slotsTomorrow = useMemo(() => pickupSlots(hours, 'tomorrow', new Date(now)), [hours, now]);
+  const slots = pickupDay === 'today' ? slotsToday : slotsTomorrow;
+  const immediateAvailable = useMemo(() => canImmediatePickup(hours, new Date(now)), [hours, now]);
+  const pickupDateKey = taipeiClock(pickupDay === 'tomorrow' ? 1 : 0, new Date(now)).dateKey;
+  const pickupLabel = pickupSlot === 'immediate' ? '立即取餐' : pickupSlot ? `${pickupDay === 'tomorrow' ? '明天' : '今天'} ${pickupSlot}` : '';
+  // 舊版行為：開啟取餐選擇時自動選第一個可選時段（立即取餐優先）
+  useEffect(() => {
+    if (!hours || !cart.length) return;
+    const day: PickupDay = pickupDayAvailable(hours, pickupDay, new Date(now)) ? pickupDay
+      : pickupDayAvailable(hours, 'today', new Date(now)) ? 'today' : 'tomorrow';
+    if (day !== pickupDay) { setPickupDay(day); return; }
+    const valid = pickupSlot === 'immediate'
+      ? day === 'today' && immediateAvailable
+      : slots.some((x) => x.slot === pickupSlot && !x.disabled);
+    if (!valid) {
+      const first = day === 'today' && immediateAvailable ? 'immediate' : slots.find((x) => !x.disabled)?.slot || '';
+      if (first !== pickupSlot) setPickupSlot(first);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hours, cart.length, pickupDay, slots, immediateAvailable]);
+
+  const showToast = (msg: string) => { setToast(msg); window.setTimeout(() => setToast(''), 3200); };
+  const cancelAutoClose = () => { if (closeTimerRef.current) { window.clearInterval(closeTimerRef.current); closeTimerRef.current = null; } setCloseCountdown(0); };
+  const closeToChat = () => { cancelAutoClose(); try { if (liff.isInClient()) liff.closeWindow(); } catch { /* ignore */ } };
+  // 下單成功：短暫顯示成功畫面後自動關閉 LIFF 回聊天室看推播小卡；按「查看訂單」取消自動關閉留在 LIFF。
+  const showOrderSuccess = (pickupNo: string, label: string, points: number) => {
+    const inClient = (() => { try { return liff.isInClient(); } catch { return false; } })();
+    setOrderSuccess({ pickupNo, pickupLabel: label, points, inClient });
+    if (!inClient) return; // 外部瀏覽器留在成功頁
+    let remain = 3; setCloseCountdown(remain);
+    closeTimerRef.current = window.setInterval(() => {
+      remain -= 1; setCloseCountdown(remain);
+      if (remain <= 0) closeToChat();
+    }, 1000);
+  };
+
+  const refreshMember = useCallback(async () => {
+    const accessToken = tokenRef.current;
+    if (!accessToken) return;
+    const [p, o, legacy, chat] = await Promise.allSettled([
+      postJson('/api/member/points', { accessToken }),
+      postJson('/api/orders', { accessToken }),
+      postJson('/api/member/legacy-card-transfer/status', { accessToken }),
+      postJson('/api/member/chat', { accessToken, action: 'list' }),
+    ]);
+    if (p.status === 'fulfilled') {
+      const nextPoints = (p.value.points || {}) as Points;
+      const ids = Object.keys(nextPoints.entries || {});
+      if (seenPointsRef.current) {
+        const fresh = ids.filter((id) => !seenPointsRef.current!.has(id))
+          .map((id) => nextPoints.entries![id])
+          .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0))[0];
+        if (fresh && Number(fresh.delta) > 0) showToast(`點數入帳 +${fresh.delta} 點`);
+        else if (fresh && Number(fresh.delta) < 0) showToast(`點數異動 ${fresh.delta} 點`);
+      }
+      seenPointsRef.current = new Set(ids);
+      setPoints(nextPoints);
+    }
+    if (o.status === 'fulfilled') {
+      const nextOrders = (o.value.orders || []) as Order[];
+      if (seenOrdersRef.current) {
+        for (const order of nextOrders) {
+          const key = String(order.id || order.orderNo || '');
+          const prev = seenOrdersRef.current.get(key);
+          const statusNow = String(order.status || '');
+          if (key && prev !== undefined && prev !== statusNow && STATUS_LABEL[statusNow]) {
+            showToast(`取餐號 ${order.pickupNo || order.orderNo}：${STATUS_LABEL[statusNow]}`);
+            break;
+          }
+        }
+      }
+      seenOrdersRef.current = new Map(nextOrders.map((order) => [String(order.id || order.orderNo || ''), String(order.status || '')]));
+      setOrders(nextOrders);
+    }
+    // 舊集點卡狀態查詢失敗只影響該卡片，不擋點數/訂單等其他功能。
+    if (legacy.status === 'fulfilled') { setLegacyCard(legacy.value as LegacyCardTransfer); setLegacyCardError(false); }
+    else setLegacyCardError(true);
+    // 聊天／取消申請狀態跟著服務頁 5 秒輪詢更新，店家決定後客人不用重整。
+    if (chat.status === 'fulfilled') {
+      setChatMessages(chat.value.messages || []);
+      setCancelRequests(chat.value.cancelRequests || []);
+    }
+  }, []);
+
+  useEffect(() => {
+    const off1 = onValue(ref(db(), 'todayFlavors'), (snap) => {
+      // 與 POS 寫入格式一致：todayFlavors/{id} = { name, soldOut, sortOrder }。
+      // 同時容忍舊資料的字串值與 flavor/title、isSoldOut 等舊欄位，避免有口味卻讀不到。
+      const val = snap.val() || {};
+      const entries = Array.isArray(val) ? val.map((v, i) => [String(i), v] as const) : Object.entries(val);
+      setFlavors(entries.map(([id, v]) => {
+        if (typeof v === 'string') return { id, name: v.trim(), soldOut: false, sortOrder: 0 };
+        const row = (v || {}) as Record<string, unknown>;
+        return {
+          id,
+          name: String(row.name || row.flavor || row.title || '').trim(),
+          soldOut: row.soldOut === true || row.isSoldOut === true || row.soldout === true || row.status === 'soldOut',
+          sortOrder: Number(row.sortOrder || row.order || 0),
+        };
+      }).filter((f) => f.name).sort((a, b) => a.sortOrder - b.sortOrder));
+    });
+    const off2 = onValue(ref(db(), 'businessHours'), (snap) => setHours(snap.val() as BusinessHours | null));
+    return () => { off1(); off2(); };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        await liff.init({ liffId: LIFF_ID, withLoginOnExternalBrowser: false });
+        if (!liff.isLoggedIn()) {
+          // 自動登入：LIFF 瀏覽器內一律自動；外部瀏覽器（從 LINE 聊天點連結）
+          // 只有已註冊 Callback URL 的網域才自動，未註冊的 Preview 維持訪客瀏覽，
+          // 避免 LINE 回 400。sessionStorage 防登入失敗/取消時無限跳轉。
+          const canAutoLogin = liff.isInClient() || AUTO_LOGIN_ORIGINS.has(window.location.origin);
+          const lastTry = Number(sessionStorage.getItem('omg-liff-auto-login-at') || 0);
+          if (canAutoLogin && Date.now() - lastTry > 60000) {
+            sessionStorage.setItem('omg-liff-auto-login-at', String(Date.now()));
+            // 保存深連結（tab/orderNo），登入回來後還原到小卡指定的分頁
+            if (entryRef.current.get('tab') || entryRef.current.get('orderNo')) sessionStorage.setItem(ENTRY_KEY, entryRef.current.toString());
+            if (!cancelled) setStatus('正在自動登入 LINE…');
+            liff.login({ redirectUri: `${window.location.origin}/liff-v2` });
+            return;
+          }
+          if (!cancelled) { setNeedsLogin(true); setStatus('尚未登入 LINE，可先瀏覽今日口味與點餐；點數、會員碼需登入。'); }
+          return;
+        }
+        sessionStorage.removeItem('omg-liff-auto-login-at');
+        tokenRef.current = liff.getAccessToken() || '';
+        const p = await liff.getProfile();
+        let memberNo = '';
+        try {
+          const r = await postJson('/api/member/profile', { accessToken: tokenRef.current });
+          memberNo = String(r.profile?.memberNo || '');
+          setMemberForm({ name: String(r.profile?.name || ''), phone: String(r.profile?.phone || ''), birthday: String(r.profile?.birthday || ''), email: String(r.profile?.email || '') });
+          setProfileReward({ points: Number(r.rewardPoints ?? 20), claimed: Boolean(r.rewardClaimed) });
+        } catch { /* 會員編號稍後同步 */ }
+        if (cancelled) return;
+        setProfile({ ...p, memberNo });
+        setStatus('');
+        void refreshMember();
+      } catch (e) {
+        if (!cancelled) setStatus(e instanceof Error ? e.message : '載入失敗');
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [refreshMember]);
+
+  // 事件通知：登入後每 10 秒重查點數／訂單（頁面隱藏跳過），
+  // 新入點與訂單狀態變化跳提示、鈴鐺未讀數即時更新，不用切分頁。
+  useEffect(() => {
+    if (!profile) return;
+    const t = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshMember();
+    }, 10000);
+    return () => window.clearInterval(t);
+  }, [profile, refreshMember]);
+
+  // 進點數兌換／服務分頁時重查（舊卡轉移、訂單進度切分頁就能看到最新狀態）。
+  useEffect(() => {
+    if ((tab === 'points' || tab === 'service') && profile) void refreshMember();
+  }, [tab, profile, refreshMember]);
+
+  // 服務頁停留時即時更新訂單進度：POS 按接單／可取餐後，客人不用重整就看得到。
+  // 每 5 秒重查一次（頁面隱藏時跳過），回到前景立刻重查。
+  useEffect(() => {
+    if (tab !== 'service' || !profile) return;
+    const t = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshMember();
+    }, 5000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void refreshMember();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { window.clearInterval(t); document.removeEventListener('visibilitychange', onVisible); };
+  }, [tab, profile, refreshMember]);
+
+  // 會員碼：90 秒短效 token，60 秒自動刷新
+  const loadQr = useCallback(async () => {
+    if (!tokenRef.current) return;
+    try {
+      const r = await postJson('/api/member/qr', { accessToken: tokenRef.current, mode: 'member' });
+      const dataUrl = await QRCode.toDataURL(r.token, { errorCorrectionLevel: 'M', margin: 2, width: 280, color: { dark: '#181512', light: '#ffffff' } });
+      if (qrTokenRef.current !== String(r.token)) {
+        qrTokenRef.current = String(r.token);
+        qrScannedRef.current = 0; qrUsedRef.current = 0;
+        setQrScannedAt(0); setQrUsedAt(0);
+      }
+      setQr({ dataUrl, expiresAt: Number(r.expiresAt || Date.now() + 90_000), token: String(r.token) });
+    } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '會員碼暫時無法產生，請稍後再試')); }
+  }, []);
+  useEffect(() => {
+    if (tab !== 'qr') return;
+    // 開啟會員碼分頁即自動產生；登入完成（profile 就緒）後也會補產生，不用再按一次
+    void loadQr();
+    const t = window.setInterval(() => void loadQr(), 60_000);
+    return () => window.clearInterval(t);
+  }, [tab, loadQr, profile]);
+  // 客人端掃描提示：會員碼分頁每 2 秒查自己這張碼的掃描狀態，
+  // 店員掃描跳「店員已掃描」，結帳入點（used）後重查點數跳入帳提示。
+  useEffect(() => {
+    if (tab !== 'qr' || !qr?.token || !profile) return;
+    let stopped = false;
+    const check = async () => {
+      try {
+        const r = await postJson('/api/member/qr/status', { accessToken: tokenRef.current, token: qr.token });
+        if (stopped) return;
+        if (r.scanned && Number(r.scannedAt) > 0 && !qrScannedRef.current) {
+          qrScannedRef.current = Number(r.scannedAt);
+          setQrScannedAt(Number(r.scannedAt));
+          showToast('店員已掃描');
+        }
+        if (r.used && Number(r.usedAt) > 0 && !qrUsedRef.current) {
+          qrUsedRef.current = Number(r.usedAt);
+          setQrUsedAt(Number(r.usedAt));
+          void refreshMember();
+        }
+      } catch { /* 查詢失敗不打擾客人，下次輪詢再試 */ }
+    };
+    void check();
+    const t = window.setInterval(() => { if (document.visibilityState === 'visible') void check(); }, 2000);
+    return () => { stopped = true; window.clearInterval(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, qr?.token, profile]);
+
+  // LINE Pay 是否啟用（後端 env 決定，前端只讀布林）
+  useEffect(() => {
+    fetch('/api/linepay/status', { cache: 'no-store' })
+      .then((r) => r.json()).then((r) => setLinePayEnabled(Boolean(r.enabled)))
+      .catch(() => setLinePayEnabled(false));
+  }, []);
+  // 小卡深連結：捲到指定訂單
+  useEffect(() => {
+    if (tab !== 'service' || !highlightOrderNo || !orders.length) return;
+    document.getElementById(`order-${highlightOrderNo}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [tab, highlightOrderNo, orders]);
+  useEffect(() => { const t = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(t); }, []);
+
+  const manualLogin = () => {
+    if (entryRef.current.get('tab') || entryRef.current.get('orderNo')) { try { sessionStorage.setItem(ENTRY_KEY, entryRef.current.toString()); } catch { /* ignore */ } }
+    // redirectUri 必須與 LINE Login channel 已註冊的 Callback URL 完全一致，
+    // 未註冊的網域（新 Preview）按下去仍會 400，需先在 LINE Developers 加入。
+    liff.login({ redirectUri: `${window.location.origin}/liff-v2` });
+  };
+
+  const toggleFlavor = (name: string) => {
+    if (!picking) return;
+    setPicked((prev) => {
+      const count = prev.filter((f) => f === name).length;
+      if (count > 0 && (!picking.allowDuplicate || prev.length >= picking.flavorCount)) return prev.filter((f) => f !== name);
+      if (prev.length >= picking.flavorCount) return prev;
+      return [...prev, name];
+    });
+  };
+
+  const startLinePay = async (orderNo: string) => {
+    if (!profile?.userId || payingOrderNo) return;
+    setPayingOrderNo(orderNo);
+    try {
+      const r = await postJson('/api/linepay/request', { orderNo, userId: profile.userId });
+      if (r.alreadyConfirmed) { showToast('已完成付款，點數已入帳'); void refreshMember(); return; }
+      const paymentUrl = liff.isInClient() ? (r.appPaymentUrl || r.paymentUrl) : (r.webPaymentUrl || r.paymentUrl);
+      if (!paymentUrl) throw new Error('LINE Pay 未回傳付款網址');
+      if (liff.isInClient() && typeof liff.openWindow === 'function') liff.openWindow({ url: paymentUrl, external: true });
+      else window.location.assign(paymentUrl);
+    } catch (e) {
+      showToast(friendlyError(e instanceof Error ? e.message : '', 'LINE Pay 付款失敗，可改現場付款'));
+      setTab('service'); void refreshMember();
+    } finally { setPayingOrderNo(''); }
+  };
+
+  const submitOrder = async () => {
+    if (!cart.length || busy || submittingRef.current) return; // ref 同步擋連點，state 更新前也有效
+    if (!pickupSlot) { showToast('請先選擇取餐時間'); return; }
+    if (payMethod === 'linepay' && !profile) { showToast('LINE Pay 需先登入 LINE'); return; }
+    submittingRef.current = true; setSubmitting(true); setBusy(true);
+    // 同一購物車內容重用同一冪等鍵：失敗重試/網路重送後端只建一單；內容變了才換新鍵
+    const signature = JSON.stringify({ cart, pickupDateKey, pickupSlot, payMethod, note: customerNote.trim() });
+    if (idempotencyRef.current.signature !== signature) {
+      idempotencyRef.current = { signature, key: window.crypto.randomUUID() };
+    }
+    try {
+      const useLinePay = payMethod === 'linepay' && linePayEnabled;
+      const r = await postJson('/api/orders/create', {
+        accessToken: tokenRef.current,
+        idempotencyKey: idempotencyRef.current.key,
+        order: {
+          source: profile ? 'LIFF' : 'WEB_GUEST',
+          userId: profile?.userId || null,
+          pickupDate: pickupDateKey,
+          pickupTime: pickupSlot,
+          payment: useLinePay ? 'LINE Pay' : '現場付款',
+          paymentMethod: useLinePay ? 'ONSITE_LINEPAY' : 'ONSITE_CASH',
+          paymentNote: useLinePay ? 'LINE Pay' : '現場付款',
+          remark: `取餐時間：${pickupLabel}（${pickupDateKey.replaceAll('-', '/')} ${pickupSlot === 'immediate' ? '立即取餐' : pickupSlot}）`,
+          pickupRemark: `取餐時間：${pickupLabel}（${pickupDateKey.replaceAll('-', '/')} ${pickupSlot === 'immediate' ? '立即取餐' : pickupSlot}）`,
+          customerNote: customerNote.trim().slice(0, 120),
+          items: cart.map((i) => ({ name: i.name, qty: i.qty, flavorDisplay: i.flavors.join(' + ') })),
+        },
+      });
+      idempotencyRef.current = { signature: '', key: '' };
+      setCart([]); setCustomerNote('');
+      if (useLinePay && r.orderNo) {
+        showToast(`訂單已送出，取餐號 ${r.pickupNo || ''}，前往 LINE Pay 付款…`);
+        void refreshMember();
+        await startLinePay(String(r.orderNo));
+      } else {
+        showOrderSuccess(String(r.pickupNo || ''), pickupLabel, cartPoints);
+        void refreshMember();
+      }
+    } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '下單失敗，購物車還在，請再按一次送出')); }
+    finally { submittingRef.current = false; setSubmitting(false); setBusy(false); }
+  };
+
+  const showVoucherQr = async (voucherId: string) => {
+    if (voucherQrBusy) return;
+    setVoucherQrBusy(voucherId);
+    try {
+      const r = await postJson('/api/member/rewards/qr', { accessToken: tokenRef.current, voucherId });
+      const dataUrl = await QRCode.toDataURL(r.token, { errorCorrectionLevel: 'M', margin: 2, width: 280, color: { dark: '#181512', light: '#ffffff' } });
+      setVoucherQr({ voucherId, dataUrl, expiresAt: Number(r.expiresAt || Date.now() + 90_000) });
+    } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '兌換券核銷碼產生失敗')); }
+    finally { setVoucherQrBusy(''); }
+  };
+
+  // 舊集點卡轉移驗證 QR：90 秒短效、一次性，店員掃描驗證同一 LINE 帳號且未轉移才補點。
+  // QR 內容為後端回傳的 qrContent（OMG-TRANSFER:{token}），沿用會員碼的 qrcode 產生方式。
+  const showTransferQr = async () => {
+    if (transferQrBusy || !tokenRef.current) return;
+    setTransferQrBusy(true);
+    try {
+      const r = await postJson('/api/member/legacy-card-transfer/qr', { accessToken: tokenRef.current });
+      const content = typeof r.qrContent === 'string' && r.qrContent ? r.qrContent : `OMG-TRANSFER:${r.token}`;
+      const dataUrl = await QRCode.toDataURL(content, { errorCorrectionLevel: 'M', margin: 2, width: 280, color: { dark: '#181512', light: '#ffffff' } });
+      setTransferScanned(null);
+      setTransferClaimExpired(false);
+      setTransferQr({ dataUrl, token: String(r.token || ''), expiresAt: Number(r.expiresAt || Date.now() + 90_000) });
+    } catch (e) {
+      setTransferQr(null);
+      showToast(friendlyError(e instanceof Error ? e.message : '', '轉移驗證碼產生失敗，請稍後再試'));
+      void refreshMember(); // 可能剛完成轉移，重查狀態讓卡片顯示已轉移
+    } finally { setTransferQrBusy(false); }
+  };
+
+  // 開啟集點卡給店員即時核對：LINE 內用 LIFF 內建瀏覽器開啟（可關閉回到本頁），
+  // 外部瀏覽器則另開分頁。截圖不算，須即時開啟真卡。
+  const openRewardCard = () => {
+    try {
+      if (liff.isInClient() && typeof liff.openWindow === 'function') {
+        liff.openWindow({ url: LINE_REWARD_CARD_URL, external: false });
+        return;
+      }
+    } catch { /* 改用一般開啟方式 */ }
+    window.open(LINE_REWARD_CARD_URL, '_blank', 'noopener,noreferrer');
+  };
+
+  // 轉移 QR 產生後輪詢掃描狀態：POS 掃描驗證（寫入 claim）後才顯示「開始轉移」。
+  // 每 2 秒查一次，查到 claim 過期／已消耗／已轉移就停；QR 90 秒到期後
+  // 店員若已掃描，claim 還有 5 分鐘，故輪詢到 QR 到期 + 5 分鐘為止。
+  useEffect(() => {
+    if (!transferQr?.token || legacyCard?.transferred) return;
+    let stopped = false;
+    const check = async () => {
+      if (stopped || document.visibilityState !== 'visible' || !tokenRef.current) return;
+      if (Date.now() > transferQr.expiresAt + 5 * 60_000) { stopped = true; return; }
+      try {
+        const r = await postJson('/api/member/legacy-card-transfer/status', {
+          accessToken: tokenRef.current, transferToken: transferQr.token,
+        });
+        if (stopped) return;
+        if (r.transferred) { setLegacyCard(r as LegacyCardTransfer); setTransferScanned(null); stopped = true; return; }
+        if (r.qrScanned && Number(r.qrClaimExpiresAt) > Date.now()) {
+          setTransferScanned({ claimExpiresAt: Number(r.qrClaimExpiresAt) });
+          setTransferClaimExpired(false);
+        } else if (r.qrClaimExpired || r.qrUsed) {
+          setTransferScanned(null);
+          setTransferClaimExpired(Boolean(r.qrClaimExpired));
+          stopped = true;
+        }
+      } catch { /* 輪詢失敗下一輪再試，不打擾客人 */ }
+    };
+    void check();
+    const t = window.setInterval(() => void check(), 2000);
+    const onVisible = () => void check();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { stopped = true; window.clearInterval(t); document.removeEventListener('visibilitychange', onVisible); };
+  }, [transferQr, legacyCard?.transferred]);
+
+  const redeem = async (rewardType: string, title: string) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await postJson('/api/member/rewards/redeem', { accessToken: tokenRef.current, rewardType, idempotencyKey: window.crypto.randomUUID() });
+      showToast(`已兌換${title}，到店出示兌換券`);
+      void refreshMember();
+    } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '兌換失敗，請稍後再試')); }
+    finally { setBusy(false); }
+  };
+
+  // 取消申請在指定訂單卡內送出（LINE 傳「取消訂單」也會自動建申請），等店家同意，不直接取消；聊天室不顯示取消入口。
+  const sendChat = async (text: string, order?: Order) => {
+    const trimmed = text.trim();
+    if (!trimmed || chatBusy || !tokenRef.current) return;
+    setChatBusy(true);
+    try {
+      const r = await postJson('/api/member/chat', {
+        accessToken: tokenRef.current,
+        action: 'send',
+        text: trimmed,
+        ...(order ? { orderId: order.id, orderNo: order.orderNo } : {}),
+      });
+      setChatMessages(r.messages || []);
+      setCancelRequests(r.cancelRequests || []);
+      setChatInput('');
+      if (r.outcome === 'created') showToast('取消申請已送出，請等店家確認');
+      else if (r.outcome === 'duplicate') showToast('已送出申請，正在等店家確認');
+      void refreshMember();
+      window.setTimeout(() => chatBoxRef.current?.scrollTo({ top: chatBoxRef.current.scrollHeight, behavior: 'smooth' }), 50);
+    } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '訊息送出失敗，請稍後再試')); }
+    finally { setChatBusy(false); }
+  };
+  const requestCancelOrder = (order: Order) => {
+    void sendChat(`申請取消這筆訂單（取餐號 ${order.pickupNo || order.orderNo}）`, order);
+  };
+
+  const submitWish = async () => {
+    if (!wish.trim() || busy) return;
+    setBusy(true);
+    try {
+      await postJson('/api/wishlist', { accessToken: tokenRef.current, wishText: wish.trim() });
+      setWish(''); showToast('許願已送出');
+    } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '許願失敗，請稍後再試')); }
+    finally { setBusy(false); }
+  };
+  const saveMemberProfile = async () => {
+    if (savingProfile || !tokenRef.current) return;
+    setSavingProfile(true);
+    try {
+      const r = await postJson('/api/member/profile', { accessToken: tokenRef.current, action: 'save', ...memberForm });
+      setProfileReward({ points: Number(r.rewardPoints ?? profileReward.points), claimed: Boolean(r.rewardClaimed) });
+      if (r.reward && !r.reward.alreadyProcessed && r.reward.points > 0) showToast(`個人資料已完成，回饋 ${r.reward.points} 點已入帳`);
+      else showToast('個人資料已儲存');
+      void refreshMember();
+    } catch (e) { showToast(e instanceof Error ? e.message : '儲存失敗，請稍後再試'); }
+    finally { setSavingProfile(false); }
+  };
+
+  const displayOrders = highlightOrderNo
+    ? [...orders].sort((a, b) => Number(String(b.orderNo) === highlightOrderNo) - Number(String(a.orderNo) === highlightOrderNo))
+    : orders;
+  const entries = Object.entries(points?.entries || {}).sort((a, b) => Number(b[1].createdAt || 0) - Number(a[1].createdAt || 0)).slice(0, 20);
+  const vouchers = Object.entries(points?.rewardVouchers || {}).filter(([, v]) => v.status === 'issued');
+  const qrLeft = qr ? Math.max(0, Math.ceil((qr.expiresAt - now) / 1000)) : 0;
+  // 事件動態：點數異動／兌換券／訂單／取消申請／舊卡轉移／會員碼掃描，最新 10 封。
+  const noticeEvents: NoticeEvent[] = (() => {
+    const list: NoticeEvent[] = [];
+    for (const [id, e] of Object.entries(points?.entries || {})) {
+      const delta = Number(e.delta || 0);
+      list.push({
+        id: `points-${id}`,
+        title: delta > 0 ? `點數入帳 +${delta} 點` : delta < 0 ? `點數異動 ${delta} 點` : '點數異動',
+        detail: `${e.sourceLabel || e.type || '點數異動'}${e.orderNo ? `・${e.orderNo}` : ''}`,
+        at: eventTime(e.createdAt), tab: 'points',
+      });
+    }
+    for (const [id, v] of Object.entries(points?.rewardVouchers || {})) {
+      list.push({ id: `voucher-${id}`, title: '兌換券', detail: `${v.title || '兌換券'}${v.status === 'issued' ? '・可使用' : ''}`, at: eventTime(v.issuedAt), tab: 'points' });
+    }
+    for (const o of orders) {
+      const at = Math.max(eventTime(o.updatedAt), eventTime(o.createdAt), eventTime(o.time), eventTime(o.date));
+      list.push({
+        id: `order-${o.id || o.orderNo}-${o.status || ''}`,
+        title: `訂單${STATUS_LABEL[String(o.status || '')] || o.status || ''}`,
+        detail: `取餐號 ${o.pickupNo || o.orderNo}・$${o.total ?? ''}`,
+        at, tab: 'service',
+      });
+    }
+    for (const r of cancelRequests) {
+      list.push({ id: `cancel-${r.id}-${r.status}`, title: `取消申請：${CANCEL_REQUEST_LABEL[r.status] || r.status}`, detail: `取餐號 ${r.pickupNo || r.orderNo || ''}`, at: eventTime(r.createdAt), tab: 'service' });
+    }
+    if (legacyCard?.transferred) {
+      list.push({ id: 'legacy-transfer', title: '舊集點卡已轉移', detail: `${legacyCard.stamps ?? 0} 章 = ${legacyCard.points ?? 0} 點`, at: eventTime(legacyCard.transferredAt), tab: 'points' });
+    }
+    if (qrScannedAt) list.push({ id: `qr-scan-${qrScannedAt}`, title: '店員已掃描會員碼', detail: '結帳完成後點數自動入帳', at: qrScannedAt, tab: 'qr' });
+    if (qrUsedAt) list.push({ id: `qr-used-${qrUsedAt}`, title: '會員碼已核銷', detail: '點數入帳請看點數紀錄', at: qrUsedAt, tab: 'points' });
+    return list.filter((e) => e.at > 0).sort((a, b) => b.at - a.at).slice(0, 10);
+  })();
+  const unreadNotices = profile ? noticeEvents.filter((e) => e.at > noticesSeenAt).length : 0;
+  const openNotices = () => {
+    setNoticesOpen(true);
+    void refreshMember();
+    const seenAt = Date.now();
+    setNoticesSeenAt(seenAt);
+    if (profile?.userId) { try { localStorage.setItem(noticesSeenKey(profile.userId), String(seenAt)); } catch { /* ignore */ } }
+  };
+
+  return (
+    <main className="liffv2">
+      <style>{CSS}</style>
+      <header className="pageHead">
+        <div className="pageHeadRow">
+          <p className="kicker">{PAGE_HEAD[tab].kicker}</p>
+          <span className="headActions">
+            <span className={`shop ${shop.isOpen ? 'open' : 'closed'}`}>{shop.isOpen ? '營業中' : '休息中'}</span>
+            <button type="button" className="bellBtn" aria-label={unreadNotices ? `事件通知，${unreadNotices} 封未讀` : '事件通知'} onClick={openNotices}>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9" /><path d="M10 20a2.2 2.2 0 0 0 4 0" /></svg>
+              {unreadNotices > 0 && <span className="bellBadge">{unreadNotices > 9 ? '9+' : unreadNotices}</span>}
+            </button>
+          </span>
+        </div>
+        <h1>{tab === 'home' && profile ? `${profile.displayName}，今天想吃什麼？` : PAGE_HEAD[tab].title}</h1>
+        {PAGE_HEAD[tab].desc && <p className="pageDesc">{PAGE_HEAD[tab].desc}</p>}
+        <p className="buildMarker">{BUILD_MARKER}</p>
+      </header>
+      {status && <div className="notice"><p>{status}</p>{needsLogin && <button className="loginBtn" onClick={manualLogin}>使用 LINE 登入</button>}</div>}
+      {toast && <div className="toast">{toast}</div>}
+      {noticesOpen && (
+        <div className="sheetWrap" onClick={() => setNoticesOpen(false)}>
+          <div className="sheet noticeSheet" role="dialog" aria-modal="true" aria-label="事件通知" onClick={(e) => e.stopPropagation()}>
+            <div className="sheetHandle" aria-hidden="true" />
+            <h2>事件通知</h2>
+            <p className="muted">最新 10 封・完整紀錄在點數紀錄與我的訂單</p>
+            <div className="sheetBody">
+              {!profile ? <p className="muted center">登入 LINE 後顯示掃描、入點與訂單動態。</p>
+                : noticeEvents.length ? noticeEvents.map((e) => (
+                  <button key={e.id} type="button" className="noticeItem" onClick={() => { setNoticesOpen(false); setTab(e.tab); }}>
+                    <span className="noticeItemBody"><strong>{e.title}</strong><span className="muted">{e.detail}</span></span>
+                    <span className="noticeTime">{formatEventTime(e.at)}</span>
+                  </button>
+                )) : <p className="muted center">目前沒有事件動態。</p>}
+            </div>
+            <div className="sheetFooter">
+              <button className="btn big sheetCancel" onClick={() => setNoticesOpen(false)}>關閉</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {submitting && (
+        <div className="submittingWrap" role="alertdialog" aria-live="assertive" aria-label="訂單正在送出">
+          <div className="submittingCard">
+            <span className="spinner" aria-hidden="true" />
+            <p className="submittingTitle">正在送出，請稍候</p>
+            <p className="muted">勿重新下單，購物車暫時不能修改</p>
+          </div>
+        </div>
+      )}
+      {orderSuccess && (
+        <div className="sheetWrap" role="dialog" aria-label="訂單送出成功">
+          <div className="sheet successSheet">
+            <div className="sheetHandle" />
+            <p className="kicker">ORDER SENT</p>
+            <h2 className="successTitle">成功送出訂單</h2>
+            <p className="muted">取餐號碼</p>
+            <p className="successPickup">{orderSuccess.pickupNo || '—'}</p>
+            <p className="muted">{orderSuccess.pickupLabel}{orderSuccess.points > 0 ? `・現場付款後回饋 ${orderSuccess.points} 點` : ''}</p>
+            <p className="successHint">{orderSuccess.inClient ? '訂單小卡已傳送到聊天室' : '訂單已送出，可在服務頁查看狀態'}</p>
+            {orderSuccess.inClient && closeCountdown > 0 && <p className="muted">{closeCountdown} 秒後自動回到聊天室看小卡</p>}
+            <div className="sheetFooter">
+              {orderSuccess.inClient && <button className="btn primary big" onClick={closeToChat}>回聊天室看小卡</button>}
+              <button className="btn big sheetCancel" onClick={() => { cancelAutoClose(); setOrderSuccess(null); setTab('service'); }}>查看訂單</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {paymentResult && tab === 'service' && (
+        <div className="notice"><p>{paymentResult === 'success' ? 'LINE Pay 付款成功，點數已入帳。到店出示取餐號碼即可。'
+          : paymentResult === 'cancelled' ? 'LINE Pay 付款已取消，訂單保留，可改現場付款或重新付款。'
+          : paymentResult === 'processing' ? 'LINE Pay 付款結果確認中，請稍後重新整理訂單。'
+          : paymentResult === 'refunded' ? '訂單已取消，LINE Pay 款項已退款。'
+          : 'LINE Pay 付款未完成，可重新付款或改現場付款。'}</p></div>
+      )}
+
+      {tab === 'home' && (
+        <section>
+          <nav className="catNav" aria-label="點餐分類">
+            <button type="button" onClick={() => document.getElementById('omg-flavors')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>今日口味</button>
+            <button type="button" onClick={() => document.getElementById('omg-order')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>線上點餐</button>
+            {cart.length > 0 && <button type="button" onClick={() => document.getElementById('omg-cart')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>購物車（{cart.reduce((sum, i) => sum + i.qty, 0)}）</button>}
+          </nav>
+          <h2 id="omg-flavors">今日口味</h2>
+          <div className="chips flavorChips">{flavors.length ? flavors.map((f) => (
+            <span key={f.id} className={`chip ${f.soldOut ? 'soldout' : ''}`}>{f.name}{f.soldOut ? '・售完' : ''}</span>
+          )) : <p className="muted">今日口味尚未上架</p>}</div>
+          <div className="sectionRow" id="omg-order"><h2>線上點餐</h2><span className="sectionNote">{linePayEnabled ? '現場付款 / LINE Pay' : '現場付款'}</span></div>
+          <div className="productList">
+          {PRODUCTS.map((p) => (
+            <article key={p.name} className="card productRow">
+              <span className="iconTile productTile" aria-hidden="true">{p.flavorCount === 1 ? '🍨' : p.flavorCount === 2 ? '🍦' : '🎁'}</span>
+              <div className="productBody">
+                <strong className="productName">{p.name}</strong>
+                <p className="muted productDesc">{p.desc}・<strong className="grams">{p.grams}g ±</strong>{p.note ? `・${p.note}` : ''}{p.points > 0 ? `・回饋 ${p.points} 點` : ''}</p>
+                <div className="productFooter">
+                  <span className="price">${p.price}</span>
+                  <button className="btn primary productBtn" disabled={submitting} onClick={() => { setPicking(p); setPicked([]); }}>選口味</button>
+                </div>
+              </div>
+            </article>
+          ))}
+          </div>
+          {cart.length > 0 && (
+            <article className="card cartCard" id="omg-cart">
+              <h3>購物車</h3>
+              {cart.map((i, idx) => <p key={idx} className="row"><span>{i.name}（{i.flavors.join(' / ')}）×{i.qty}</span><strong>${i.price * i.qty}</strong></p>)}
+              <h3 style={{ marginTop: 18 }}>選擇取餐時間</h3>
+              <p className="muted">請選擇取餐日期與時段（30 分鐘為單位）</p>
+              <div className="pickupTabs">
+                {(['today', 'tomorrow'] as PickupDay[]).map((day) => {
+                  const available = pickupDayAvailable(hours, day, new Date(now));
+                  return (
+                    <button key={day} type="button" disabled={!available || submitting}
+                      className={`pickupTab ${pickupDay === day ? 'sel' : ''}`}
+                      onClick={() => { setPickupDay(day); setPickupSlot(''); }}>
+                      {day === 'today' ? '今天' : '明天'}{available ? '' : '・無可選時段'}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="slotGrid">
+                {pickupDay === 'today' && immediateAvailable && (
+                  <button type="button" disabled={submitting} className={`slot immediate ${pickupSlot === 'immediate' ? 'sel' : ''}`}
+                    onClick={() => setPickupSlot('immediate')}>⚡ 立即取餐</button>
+                )}
+                {slots.map(({ slot, disabled }) => (
+                  <button key={slot} type="button" disabled={disabled || submitting}
+                    className={`slot ${pickupSlot === slot ? 'sel' : ''}`}
+                    onClick={() => setPickupSlot(slot)}>{slot}</button>
+                ))}
+                {!slots.length && <p className="muted slotEmpty">這天店休或暫停接單，請改選其他日期</p>}
+              </div>
+              <p className="muted">{pickupLabel ? `已選：${pickupLabel}取餐` : '請點選上方時段'}</p>
+              <h3 style={{ marginTop: 18 }}>付款方式</h3>
+              <div className="payOptions">
+                <button type="button" disabled={submitting} className={`payOption ${payMethod === 'onsite' ? 'sel' : ''}`} onClick={() => setPayMethod('onsite')}>
+                  <strong>現場付款</strong><span>到店取餐時付款</span>
+                </button>
+                <button type="button" disabled={!linePayEnabled || !profile || submitting}
+                  className={`payOption ${payMethod === 'linepay' ? 'sel' : ''}`} onClick={() => setPayMethod('linepay')}>
+                  <strong>LINE Pay</strong>
+                  <span>{linePayEnabled === null ? '確認中…' : !linePayEnabled ? '線上付款暫停，請現場付款' : !profile ? '需先登入 LINE' : '線上付款，成功後自動集點'}</span>
+                </button>
+              </div>
+              <input className="input" style={{ marginTop: 12 }} value={customerNote} maxLength={120} disabled={submitting}
+                onChange={(e) => setCustomerNote(e.target.value)} placeholder="給店家的備註（選填）" />
+              <p className="muted">{payMethod === 'linepay' && linePayEnabled ? 'LINE Pay 付款成功後' : '現場付款完成後'}{cartPoints > 0 ? `回饋 ${cartPoints} 點` : ''}</p>
+              <button className="btn primary big submitBtn" disabled={busy || submitting || !pickupSlot} onClick={submitOrder} aria-live="polite">
+                {submitting ? <><span className="spinner small" aria-hidden="true" />正在送出，請稍候，勿重新下單</>
+                  : pickupSlot ? `送出訂單・${pickupLabel}取餐・$${cartTotal}` : '請先選擇取餐時間'}</button>
+            </article>
+          )}
+        </section>
+      )}
+
+      {tab === 'points' && (
+        <section>
+          <article className="pointsCard">
+            {legacyCard?.transferred && <span className="transferWatermark" aria-hidden="true">轉移Get</span>}
+            <p className="pointsKicker">MY POINTS</p>
+            <div className="balanceRow"><span className="balance">{balance}</span><span className="balanceUnit">點</span></div>
+            <div className="progress" role="img" aria-label={`目前進度 ${segmentPoints} / 100 點`}><span style={{ width: `${segmentPoints}%` }} /></div>
+            <p className="pointsHint">{`目前進度 ${segmentPoints} / 100 點`}</p>
+          </article>
+          {!(legacyCard?.transferred && legacyCardDismissed) && (<>
+          <h2>舊集點卡轉移</h2>
+          <article className="card">
+            {!profile ? (
+              <p className="muted">登入 LINE 後查看轉移狀態。帶舊集點卡到門市，店員核對章數後轉入新點數，1 章 = 10 點，同一 LINE 帳號只能轉一次。</p>
+            ) : legacyCard?.transferred ? (
+              <>
+                <p className="row"><strong>已轉移 {legacyCard.stamps ?? 0} 章 = {legacyCard.points ?? 0} 點</strong>
+                  {formatTransferDate(legacyCard.transferredAt) && <span className="muted">{formatTransferDate(legacyCard.transferredAt)}</span>}</p>
+                <p className="muted">舊集點卡點數已轉入目前餘額，同一 LINE 帳號只能轉一次。</p>
+                <button type="button" className="btn removeLegacyBtn" onClick={() => setConfirmRemoveLegacyCard(true)}>移除這張卡片</button>
+              </>
+            ) : legacyCardError ? (
+              <>
+                <p className="muted">轉移狀態暫時無法查詢，請稍後再試，或到門市請店員協助確認。其他功能不受影響。</p>
+                <button className="btn" onClick={() => void refreshMember()}>重新查詢</button>
+              </>
+            ) : legacyCard ? (
+              <>
+                <p className="muted">帶舊集點卡到門市，店員核對章數後轉入新點數，1 章 = 10 點，同一 LINE 帳號只能轉一次。</p>
+                {transferScanned && transferScanned.claimExpiresAt > now ? (
+                  <div className="center">
+                    <p className="muted">店員已驗證，請按下方按鈕開啟集點卡給店員核對章數，截圖不算。請在 {Math.max(1, Math.ceil((transferScanned.claimExpiresAt - now) / 60000))} 分鐘內完成。</p>
+                    <button className="btn primary big" onClick={openRewardCard}>開始轉移</button>
+                  </div>
+                ) : transferQr && transferQr.expiresAt > now ? (
+                  <div className="center">
+                    <img src={transferQr.dataUrl} alt="舊集點卡轉移驗證碼" width={220} height={220} />
+                    <p className="muted">請店員掃描驗證・{Math.max(0, Math.ceil((transferQr.expiresAt - now) / 1000))} 秒後失效</p>
+                    <button className="btn" disabled={transferQrBusy} onClick={() => void showTransferQr()}>
+                      {transferQrBusy ? '產生中…' : '重新產生驗證碼'}</button>
+                  </div>
+                ) : (
+                  <>
+                    {transferQr && <p className="muted">{transferClaimExpired ? '驗證已逾時，請重新產生驗證碼後再出示給店員。' : '驗證碼已過期，請重新產生後再出示給店員。'}</p>}
+                    <button className="btn primary big" disabled={transferQrBusy} onClick={() => void showTransferQr()}>
+                      {transferQrBusy ? '產生中…' : '產生轉移驗證碼'}</button>
+                  </>
+                )}
+              </>
+            ) : (
+              <p className="muted">轉移狀態查詢中…</p>
+            )}
+          </article>
+          </>)}
+          <h2>兌換好禮</h2>
+          <div className="grid2">
+          {MEMBER_REWARD_OPTIONS.map((r) => (
+            <article key={r.type} className="card product">
+              <span className="iconTile" aria-hidden="true">{r.type.includes('duet') ? '🍨' : '🍦'}</span>
+              <strong className="productName">{r.title}</strong>
+              <span className="price">{r.pointsCost} 點</span>
+              <button className="btn primary cardBtn" disabled={busy || balance < r.pointsCost} onClick={() => redeem(r.type, r.title)}>立即兌換</button>
+            </article>
+          ))}
+          </div>
+          {vouchers.length > 0 && <><h2>我的兌換券</h2>{vouchers.map(([id, v]) => (
+            <article key={id} className="card">
+              <p className="row"><strong>{v.title}</strong><span className="muted">到店出示核銷</span></p>
+              {voucherQr?.voucherId === id && voucherQr.expiresAt > now ? (
+                <div className="center">
+                  <img src={voucherQr.dataUrl} alt={`${v.title}核銷碼`} width={220} height={220} />
+                  <p className="muted">請店員掃描核銷・{Math.max(0, Math.ceil((voucherQr.expiresAt - now) / 1000))} 秒後失效</p>
+                  <button className="btn" disabled={voucherQrBusy === id} onClick={() => void showVoucherQr(id)}>重新產生核銷碼</button>
+                </div>
+              ) : (
+                <button className="btn primary big" disabled={voucherQrBusy === id} onClick={() => void showVoucherQr(id)}>
+                  {voucherQrBusy === id ? '產生中…' : '出示兌換券核銷碼'}</button>
+              )}
+            </article>))}</>}
+          <h2>點數紀錄</h2>
+          {entries.length ? entries.map(([id, e]) => (
+            <article key={id} className="card row"><span>{e.sourceLabel || e.type || '點數異動'}{e.orderNo ? `・${e.orderNo}` : ''}{e.createdAt ? <span className="muted">・{formatEventTime(eventTime(e.createdAt))}</span> : null}</span>
+              <strong className={Number(e.delta) >= 0 ? 'plus' : 'minus'}>{Number(e.delta) >= 0 ? '+' : ''}{e.delta}</strong></article>
+          )) : <p className="muted">尚無點數紀錄</p>}
+        </section>
+      )}
+
+      {tab === 'qr' && (
+        <section className="center">
+          <article className="card center qrCard">
+            {qr ? <img src={qr.dataUrl} alt="會員碼" width={240} height={240} /> : <p className="muted">{profile ? '會員碼產生中…' : '登入 LINE 後自動產生會員碼'}</p>}
+            <p className="muted">{profile?.memberNo ? `會員編號 ${profile.memberNo}・` : ''}{qrLeft} 秒後自動刷新</p>
+            {qrUsedAt ? <p className="scanPrompt">✓ 已核銷，點數入帳請看點數紀錄</p>
+              : qrScannedAt ? <p className="scanPrompt">✓ 店員已掃描，結帳完成後點數自動入帳</p> : null}
+            <p><strong>{balance} 點</strong></p>
+            <button className="btn" onClick={() => void loadQr()}>立即刷新</button>
+          </article>
+          <p className="muted">出示給店員掃碼，同一碼可用於集點、兌換券核銷與取餐。</p>
+        </section>
+      )}
+
+      {tab === 'service' && (
+        <section>
+          <h2>我的訂單</h2>
+          {highlightOrderNo && (
+            <div className="notice"><p>{orders.some((o) => String(o.orderNo) === highlightOrderNo)
+              ? `已開啟訂單 ${highlightOrderNo}，下方橘框即為這筆訂單。`
+              : profile ? `訂單 ${highlightOrderNo} 載入中，或不在目前帳號的訂單列表。`
+              : `訂單 ${highlightOrderNo}：登入 LINE 後顯示訂單狀態。`}</p></div>
+          )}
+          {orders.length ? displayOrders.slice(0, 10).map((o) => {
+            const isHighlighted = highlightOrderNo && String(o.orderNo) === highlightOrderNo;
+            const paid = o.paymentStatus === 'paid' || o.payment === '已付款';
+            const canLinePay = linePayEnabled && !paid && !['cancelled', 'rejected', 'voided', 'completed'].includes(String(o.status))
+              && (o.paymentMethod === 'ONSITE_LINEPAY' || o.payment === 'LINE Pay' || o.payment === '付款處理中' || o.payment === '付款失敗');
+            return (
+            <article key={String(o.id || o.orderNo)} id={`order-${o.orderNo}`} className={`card ${isHighlighted ? 'highlight' : ''}`}>
+              <p className="row"><strong>取餐號 {o.pickupNo || o.orderNo}</strong><span className="chip">{STATUS_LABEL[String(o.status || '')] || o.status}</span></p>
+              <p className="muted">訂單編號 {o.orderNo}{o.pickupTime ? `・${o.pickupTime === 'immediate' ? '立即取餐' : `${o.pickupDate || ''} ${o.pickupTime}`} 取餐` : ''}</p>
+              {(o.items || []).map((i, idx) => <p key={idx} className="muted">{i.name}（{i.flavorDisplay}）×{i.qty}</p>)}
+              <p className="row"><span className="muted">{paid ? '已付款' : o.paymentMethod === 'ONSITE_LINEPAY' || o.payment === 'LINE Pay' ? 'LINE Pay 待付款' : '現場付款'}</span><strong>${o.total}</strong></p>
+              {canLinePay && (
+                <button className="btn primary big" disabled={payingOrderNo === String(o.orderNo)}
+                  onClick={() => void startLinePay(String(o.orderNo))}>
+                  {payingOrderNo === String(o.orderNo) ? '前往 LINE Pay…' : '立即用 LINE Pay 付款'}</button>)}
+              {(() => {
+                const req = cancelRequests.find((r) => String(r.orderNo) === String(o.orderNo) || (o.id && r.orderId === o.id));
+                return req ? <p className="muted">取消申請：<strong>{CANCEL_REQUEST_LABEL[req.status] || req.status}</strong>{req.decisionNote ? `・${req.decisionNote}` : ''}</p> : null;
+              })()}
+              {!paid && o.paymentStatus !== 'processing' && o.payment !== '付款處理中'
+                && ['', 'waiting', 'waiting_accept', 'pending', 'accepted', 'preparing'].includes(String(o.status || ''))
+                && !cancelRequests.some((r) => r.status === 'pending' && (String(r.orderNo) === String(o.orderNo) || (o.id && r.orderId === o.id))) && (
+                <>
+                  <p className="muted">未付款、還沒可取餐前可申請取消這筆訂單；店家確認同意後才會取消，結果顯示在這張訂單卡。</p>
+                  <button className="btn danger" disabled={chatBusy || !profile} onClick={() => requestCancelOrder(o)}>申請取消這筆訂單</button>
+                </>)}
+            </article>
+            );
+          }) : <p className="muted">尚無訂單</p>}
+          <h2>與店家對話</h2>
+          <article className="card" id="store-chat">
+            <p className="muted">有問題直接在這裡傳訊息給店家。</p>
+            <div className="chatBox" ref={chatBoxRef}>
+              {chatMessages.filter((m) => !m.cancelRequestId && !/取消訂單|申請取消|取消申請/.test(m.text || '')).length ? chatMessages.filter((m) => !m.cancelRequestId && !/取消訂單|申請取消|取消申請/.test(m.text || '')).map((m) => (
+                <div key={m.id} className={`chatRow ${m.sender === 'customer' ? 'mine' : 'theirs'}`}>
+                  <div className={`chatBubble ${m.sender}`}>
+                    {m.sender === 'store' && <span className="chatFrom">店家</span>}
+                    {m.text}
+                  </div>
+                </div>
+              )) : <p className="muted chatEmpty">{profile ? '還沒有訊息。' : '登入 LINE 後可以傳訊息給店家。'}</p>}
+            </div>
+            <div className="chatInputRow">
+              <input className="input chatInput" value={chatInput} maxLength={500}
+                placeholder={profile ? '傳訊息給店家…' : '登入 LINE 後傳訊息'}
+                disabled={!profile}
+                onChange={(e) => setChatInput(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') void sendChat(chatInput); }} />
+              <button className="btn primary chatSend" disabled={chatBusy || !profile || !chatInput.trim()} onClick={() => void sendChat(chatInput)}>
+                {chatBusy ? '送出中…' : '送出'}</button>
+            </div>
+          </article>
+          <h2>許願池</h2>
+          <article className="card">
+            <input className="input" value={wish} onChange={(e) => setWish(e.target.value)} placeholder="想吃什麼口味？" maxLength={40} />
+            <button className="btn primary big" disabled={busy || !wish.trim()} onClick={submitWish}>送出許願</button>
+          </article>
+          <h2>門市資訊</h2>
+          <article className="card"><p>宜蘭縣羅東鎮大新里和平路 79 號</p><p className="muted">{shop.isOpen ? '營業中' : '休息中'}・手工義式冰淇淋</p></article>
+        </section>
+      )}
+
+      {tab === 'member' && (
+        <section>
+          <article className="card center">
+            {profile?.pictureUrl && <img className="avatar" src={profile.pictureUrl} alt="" width={72} height={72} />}
+            <h2>{profile?.displayName || '會員'}</h2>
+            <p className="muted">{profile?.memberNo ? `會員編號 ${profile.memberNo}` : ''}</p>
+            <p><strong>{balance} 點</strong>・兌換券 {vouchers.length} 張・訂單 {orders.length} 筆</p>
+          </article>
+          <h2>個人資料</h2>
+          <article className="card">
+            {profileReward.claimed
+              ? <p className="muted">個人資料已完成，回饋點數已領取。</p>
+              : <p className="muted">填補完成送 {profileReward.points} 點，還差：{[!memberForm.name && '姓名', !/^09\d{8}$/.test(memberForm.phone.replace(/[\s-]/g, '')) && '手機', !memberForm.birthday && '生日'].filter(Boolean).join('、') || '填完按儲存領取'}</p>}
+            <label className="fieldLabel">姓名<input className="input" value={memberForm.name} maxLength={40} placeholder="請輸入姓名" onChange={(e) => setMemberForm((f) => ({ ...f, name: e.target.value }))} /></label>
+            <label className="fieldLabel">手機<input className="input" value={memberForm.phone} inputMode="tel" maxLength={20} placeholder="09xxxxxxxx" onChange={(e) => setMemberForm((f) => ({ ...f, phone: e.target.value }))} /></label>
+            <label className="fieldLabel">生日<input className="input" type="date" value={memberForm.birthday} onChange={(e) => setMemberForm((f) => ({ ...f, birthday: e.target.value }))} /></label>
+            <label className="fieldLabel">Email（選填）<input className="input" type="email" value={memberForm.email} maxLength={120} placeholder="選填" onChange={(e) => setMemberForm((f) => ({ ...f, email: e.target.value }))} /></label>
+            <button className="btn primary big" disabled={savingProfile || !profile} onClick={() => void saveMemberProfile()}>{savingProfile ? '儲存中…' : profileReward.claimed ? '儲存個人資料' : `儲存並領取 ${profileReward.points} 點`}</button>
+          </article>
+        </section>
+      )}
+
+      {confirmRemoveLegacyCard && (
+        <div className="confirmWrap" onClick={() => setConfirmRemoveLegacyCard(false)}>
+          <div className="confirmCard" role="dialog" aria-modal="true" aria-label="確認移除已轉移卡片" onClick={(e) => e.stopPropagation()}>
+            <h2>移除這張卡片？</h2>
+            <p className="muted">移除後此卡片不再顯示，點數不受影響，仍保留在目前餘額中。</p>
+            <div className="confirmActions">
+              <button type="button" className="btn confirmCancel" onClick={() => setConfirmRemoveLegacyCard(false)}>取消</button>
+              <button type="button" className="btn primary confirmRemove" onClick={() => {
+                if (profile?.userId) {
+                  try { localStorage.setItem(legacyCardDismissedKey(profile.userId), '1'); } catch { /* 存不進去仍先關閉本次顯示 */ }
+                }
+                setLegacyCardDismissed(true);
+                setConfirmRemoveLegacyCard(false);
+                showToast('已移除，之後不再顯示');
+              }}>確認移除</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {picking && (
+        <div className="sheetWrap" onClick={() => setPicking(null)}>
+          <div className="sheet" role="dialog" aria-modal="true" aria-label={`選擇${picking.name}口味`} onClick={(e) => e.stopPropagation()}>
+            <div className="sheetHandle" aria-hidden="true" />
+            <h2>{picking.name}</h2><p className="muted"><strong className="grams">{picking.grams}g ±</strong>・選 {picking.flavorCount} 種口味（已選 {picked.length}）</p>
+            <div className="sheetBody">
+              {flavors.length ? (
+                <div className="chips">{flavors.map((f) => (
+                  <button key={f.id} disabled={f.soldOut} className={`chip btnChip ${picked.includes(f.name) ? 'sel' : ''}`} onClick={() => toggleFlavor(f.name)}>
+                    {f.name}{picked.filter((x) => x === f.name).length > 1 ? ` ×${picked.filter((x) => x === f.name).length}` : ''}{f.soldOut ? '・售完' : ''}
+                  </button>))}</div>
+              ) : (
+                <div className="sheetEmpty">
+                  <strong>今日口味尚未上架</strong>
+                  <p className="muted">請稍後再試，或到店詢問今日口味。</p>
+                </div>
+              )}
+              {flavors.length > 0 && flavors.every((f) => f.soldOut) && (
+                <p className="muted sheetSoldOutNote">今日口味已全數售完，請稍後再試。</p>
+              )}
+            </div>
+            <div className="sheetFooter">
+              <button className="btn primary big" disabled={!flavors.some((f) => !f.soldOut) || picked.length !== picking.flavorCount}
+                onClick={() => { setCart((c) => [...c, { name: picking.name, price: picking.price, qty: 1, flavors: picked, points: picking.points }]); setPicking(null); }}>
+                {flavors.length ? `加入購物車・$${picking.price}` : '今日口味尚未上架，請稍後再試'}</button>
+              <button className="btn big sheetCancel" onClick={() => setPicking(null)}>取消</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div style={{ textAlign: 'center', color: 'rgba(31,41,37,.45)', fontSize: 11, marginTop: 28 }}>{BUILD_MARKER} · LIFF SDK {typeof liff.getVersion === 'function' ? liff.getVersion() : '2.32.1'}</div>
+      {!picking && <nav className="nav">
+        {([['home', '首頁'], ['points', '點數兌換'], ['qr', '會員碼'], ['service', '服務'], ['member', '會員中心']] as [Tab, string][]).map(([key, label]) => (
+          <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
+            <NavIcon tab={key} active={tab === key} /><span className="navLabel">{label}</span>
+          </button>
+        ))}
+      </nav>}
+    </main>
+  );
+}
+
+const CSS = `
+html,body{background:#f6f5f0}
+.liffv2{--ink:#1f2925;--forest:#173f35;--terracotta:#d96f3d;--paper:#f6f5f0;--mist:#e8ebe5;--soft:0 8px 30px rgba(31,41,37,.08);box-sizing:border-box;max-width:430px;margin:0 auto;padding:20px 18px calc(132px + env(safe-area-inset-bottom));background:var(--paper);color:var(--ink);font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Noto Sans TC",sans-serif;min-height:100dvh;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+.liffv2 *{box-sizing:border-box}
+.liffv2 button,.liffv2 input,.liffv2 select{font:inherit}
+.liffv2 button{-webkit-tap-highlight-color:transparent;min-height:44px}
+.liffv2 button:focus-visible,.liffv2 input:focus-visible,.liffv2 select:focus-visible{outline:2px solid var(--terracotta);outline-offset:2px}
+.pageHead{margin-bottom:20px;background:var(--forest);color:#fff;border-radius:24px;padding:22px 20px 18px;box-shadow:var(--soft)}
+.pageHeadRow{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.kicker{font-size:12px;letter-spacing:.2em;color:#eda27a;font-weight:700;margin:0;white-space:nowrap}
+.liffv2 h1{font-size:28px;margin:10px 0 6px;line-height:1.25;letter-spacing:-.01em;color:#fff}
+.liffv2 h2{font-size:20px;margin:26px 0 12px;line-height:1.3;color:var(--ink)}
+.liffv2 h3{margin:0 0 8px;color:var(--ink)}
+.pageDesc{color:rgba(255,255,255,.75);font-size:14px;line-height:1.6;margin:0}
+.buildMarker{color:rgba(255,255,255,.55);font-size:11px;margin:8px 0 0}
+.shop{flex:none;padding:7px 12px;border-radius:999px;font-weight:700;font-size:13px;white-space:nowrap}
+.shop.open{background:#fff;color:var(--forest)}
+.shop.closed{background:var(--terracotta);color:#fff}
+.catNav{position:sticky;top:0;z-index:15;display:flex;gap:24px;overflow-x:auto;margin:0 -18px;padding:0 18px;background:rgba(246,245,240,.95);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid rgba(31,41,37,.1);scrollbar-width:none}
+.catNav::-webkit-scrollbar{display:none}
+.catNav button{flex:none;min-height:48px;border:0;border-bottom:2px solid transparent;background:transparent;padding:0 2px;font-size:14px;font-weight:600;color:rgba(31,41,37,.5);cursor:pointer}
+.catNav button:hover,.catNav button:focus-visible{color:var(--ink);border-bottom-color:var(--terracotta)}
+#omg-flavors,#omg-order,#omg-cart{scroll-margin-top:64px}
+.sectionRow{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.sectionRow h2{margin-bottom:12px}
+.sectionNote{color:rgba(31,41,37,.5);font-size:13px;white-space:nowrap}
+.card{background:#fff;border:1px solid rgba(31,41,37,.05);border-radius:16px;padding:18px;margin:10px 0;box-shadow:var(--soft)}
+.cartCard{margin-bottom:84px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.grid2 .card{margin:0}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.row>*{min-width:0}
+.muted{color:rgba(31,41,37,.55);font-size:14px;line-height:1.55}
+.product{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.productList{display:flex;flex-direction:column;gap:12px}
+.productRow{display:flex;flex-direction:row;align-items:stretch;gap:16px;margin:0;padding:16px}
+.productTile{width:88px;height:88px;flex:none;align-self:center;font-size:42px;margin:0;border-radius:16px}
+.productBody{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px}
+.productBody .productName{font-size:18px}
+.productBody .productDesc{line-height:1.6;overflow-wrap:anywhere}
+.productFooter{margin-top:auto;padding-top:10px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.productFooter .price{margin-top:0}
+.productBtn{flex:none;min-width:104px;min-height:44px;padding:11px 20px;font-size:15px}
+.iconTile{width:52px;height:52px;border-radius:12px;background:var(--mist);display:grid;place-items:center;font-size:27px;margin-bottom:6px}
+.productName{font-size:17px;line-height:1.35;color:var(--ink)}
+.productDesc{margin:0}
+.grams{color:var(--ink);font-weight:700}
+.price{font-size:20px;font-weight:800;color:var(--forest);white-space:nowrap;margin-top:4px}
+.btn{flex:none;border:0;border-radius:12px;padding:10px 18px;background:var(--mist);color:var(--forest);font-weight:700;font-size:15px;white-space:nowrap;cursor:pointer;transition:background .15s ease,opacity .15s ease}
+.btn.primary{background:var(--forest);color:#fff}
+.btn.big{width:100%;min-height:48px;padding:14px;font-size:16px;margin-top:12px;background:var(--terracotta);color:#fff}
+.btn.danger{background:#fdecea;color:#b3261e}
+.cardBtn{width:100%;min-height:44px;padding:12px;margin-top:10px;font-size:15px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.submitBtn{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(94px + env(safe-area-inset-bottom));z-index:24;width:min(394px,calc(100vw - 36px));min-height:52px;margin-top:0;box-shadow:0 12px 30px rgba(217,111,61,.35)}
+.submitBtn:disabled{opacity:.75}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.flavorChips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:6px;margin:0 -18px;padding-left:18px;padding-right:18px;scrollbar-width:none}
+.flavorChips::-webkit-scrollbar{display:none}
+.chip{display:inline-flex;align-items:center;min-height:44px;background:#fff;border:1px solid rgba(31,41,37,.12);border-radius:999px;padding:9px 15px;font-size:15px;white-space:nowrap;line-height:1.3;color:var(--ink)}
+.flavorChips .chip{flex:none}
+.chip.soldout{color:rgba(31,41,37,.35);text-decoration:line-through;background:var(--mist)}
+button.chip{cursor:pointer}
+.btnChip.sel{background:var(--forest);color:#fff;border-color:var(--forest)}
+.center{text-align:center}
+.pointsCard{position:relative;overflow:hidden;background:linear-gradient(135deg,var(--forest),#0f2e26);border-radius:24px;padding:26px 24px;color:#fff;box-shadow:var(--soft);margin:6px 0 4px}
+.pointsCard>*{position:relative;z-index:1}
+.pointsCard>.transferWatermark{position:absolute;z-index:0;right:10px;bottom:14px;transform:rotate(-16deg);font-size:30px;font-weight:900;letter-spacing:.04em;color:rgba(255,255,255,.16);pointer-events:none;user-select:none;white-space:nowrap}
+.removeLegacyBtn{min-height:44px;margin-top:10px;padding:11px 18px}
+.confirmWrap{position:fixed;inset:0;background:rgba(31,41,37,.45);z-index:70;display:flex;align-items:center;justify-content:center;padding:24px}
+.confirmCard{background:#fff;border-radius:24px;padding:24px;text-align:left;max-width:340px;width:100%;box-shadow:var(--soft)}
+.confirmCard h2{margin:0 0 10px}
+.confirmCard p{margin:0}
+.confirmActions{display:flex;gap:10px;margin-top:20px}
+.confirmActions .btn{flex:1;min-height:48px;padding:13px 12px;font-size:16px}
+.confirmCancel{background:var(--mist);color:var(--forest)}
+.confirmRemove{background:var(--terracotta);color:#fff}
+.pointsKicker{letter-spacing:.2em;font-weight:800;font-size:13px;margin:0;color:#eda27a}
+.balanceRow{display:flex;align-items:baseline;gap:8px;margin:6px 0 4px}
+.balance{font-size:72px;font-weight:800;line-height:1.05;letter-spacing:-.02em}
+.balanceUnit{font-size:20px;font-weight:700}
+.progress{height:12px;background:rgba(255,255,255,.25);border-radius:999px;overflow:hidden;margin:14px 0 12px}
+.progress span{display:block;height:100%;background:var(--terracotta);border-radius:999px;transition:width .4s ease}
+.pointsHint{margin:0;font-size:15px;line-height:1.55}
+.pointsSubHint{margin:6px 0 0;font-size:13px;opacity:.75;white-space:nowrap}
+.qrCard{padding:26px 18px}
+.qrCard img{max-width:100%;height:auto;border-radius:12px}
+.plus{color:var(--forest);white-space:nowrap}
+.minus{color:#b3261e;white-space:nowrap}
+.fieldLabel{display:block;margin:12px 0;font-weight:600;color:var(--ink)}
+.fieldLabel .input{margin-top:6px;font-weight:400}
+.input{width:100%;min-height:48px;padding:13px 14px;border-radius:12px;border:1px solid rgba(31,41,37,.15);font-size:16px;background:#fff;color:var(--ink)}
+.input:focus{outline:2px solid var(--terracotta);outline-offset:1px;border-color:transparent}
+.avatar{border-radius:50%;border:3px solid var(--mist)}
+.notice{background:#fff;border-left:4px solid var(--terracotta);padding:16px;border-radius:16px;margin:0 0 16px;box-shadow:var(--soft)}
+.notice p{margin:0;line-height:1.55;font-size:15px}
+.loginBtn{display:block;width:100%;min-height:48px;margin-top:12px;padding:13px 18px;border:0;border-radius:12px;background:var(--terracotta);color:#fff;font-weight:700;font-size:16px;white-space:nowrap;cursor:pointer}
+.toast{position:fixed;left:50%;bottom:calc(160px + env(safe-area-inset-bottom));transform:translateX(-50%);background:rgba(31,41,37,.94);color:#fff;padding:12px 18px;border-radius:12px;z-index:30;max-width:88vw;text-align:center;box-shadow:var(--soft)}
+.sheetWrap{position:fixed;inset:0;background:rgba(31,41,37,.45);z-index:60;display:flex;align-items:flex-end;justify-content:center}
+.submittingWrap{position:fixed;inset:0;background:rgba(31,41,37,.45);z-index:80;display:flex;align-items:center;justify-content:center;padding:24px}
+.submittingCard{background:#fff;border-radius:24px;padding:28px 24px;text-align:center;max-width:320px;width:100%;box-shadow:var(--soft)}
+.submittingCard p{margin:6px 0 0}
+.submittingTitle{font-size:19px;font-weight:800;color:var(--ink)}
+.spinner{display:inline-block;width:34px;height:34px;border-radius:50%;border:4px solid var(--mist);border-top-color:var(--terracotta);animation:omgSpin .8s linear infinite}
+.spinner.small{width:18px;height:18px;border-width:3px;border-color:rgba(255,255,255,.4);border-top-color:#fff;vertical-align:-3px;margin-right:8px}
+@keyframes omgSpin{to{transform:rotate(360deg)}}
+.sheet{background:var(--paper);width:100%;max-width:430px;border-radius:24px 24px 0 0;padding:14px 18px 0;max-height:90dvh;display:flex;flex-direction:column;box-shadow:0 -8px 30px rgba(31,41,37,.18)}
+.sheetHandle{width:40px;height:5px;border-radius:999px;background:var(--mist);margin:2px auto 14px;flex:none}
+.sheet h2{margin-top:0}
+.sheetBody{overflow-y:auto;-webkit-overflow-scrolling:touch;padding:4px 0 16px;min-height:96px}
+.sheetEmpty{background:#fff;border-radius:16px;padding:28px 18px;text-align:center;box-shadow:var(--soft)}
+.sheetEmpty strong{font-size:18px}
+.sheetEmpty p{margin:8px 0 0}
+.sheetSoldOutNote{text-align:center;margin:14px 0 0}
+.sheetFooter{flex:none;background:var(--paper);padding:12px 0 calc(16px + env(safe-area-inset-bottom));border-top:1px solid rgba(31,41,37,.1)}
+.sheetCancel{margin-top:8px;background:var(--mist);color:var(--forest)}
+.nav{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(12px + env(safe-area-inset-bottom));width:min(430px,calc(100vw - 28px));display:flex;background:rgba(255,255,255,.96);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid rgba(31,41,37,.1);border-radius:20px;padding:6px;box-shadow:var(--soft);z-index:25}
+.nav button{flex:1 1 0;min-width:0;min-height:56px;border:0;background:transparent;padding:7px 2px;border-radius:14px;font-size:13px;font-weight:600;color:rgba(31,41,37,.55);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer;transition:background .2s ease,color .2s ease}
+.nav button.active{background:var(--forest);color:#fff;font-weight:700}
+.navLabel{white-space:nowrap;line-height:1.1}
+.pIcon{width:25px;height:25px;flex:none;border:2px solid rgba(31,41,37,.45);border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:800;line-height:1;color:rgba(31,41,37,.55)}
+.pIcon.pActive{background:var(--terracotta);border-color:var(--terracotta);color:#fff}
+.pRing{width:19px;height:19px;border:1.6px solid #fff;border-radius:50%;display:grid;place-items:center;font-size:11px}
+.highlight{outline:3px solid var(--terracotta);outline-offset:2px;background:#fdf1ea}
+.successSheet{text-align:center;padding-top:18px}
+.successTitle{font-size:28px;margin:8px 0 14px}
+.successPickup{font-size:64px;font-weight:800;line-height:1.1;margin:4px 0 10px;letter-spacing:-.02em;color:var(--forest)}
+.successHint{font-size:16px;font-weight:700;color:var(--forest);margin:14px 0 6px}
+.pickupTabs{display:flex;gap:8px;margin:10px 0}
+.pickupTab{flex:1;min-height:48px;padding:13px;border-radius:12px;border:1px solid rgba(31,41,37,.15);background:#fff;font-size:16px;font-weight:700;cursor:pointer;color:var(--ink)}
+.pickupTab.sel{background:var(--forest);color:#fff;border-color:var(--forest)}
+.pickupTab:disabled{opacity:.45}
+.slotGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0}
+.slot{min-height:44px;padding:11px 4px;border-radius:12px;border:1px solid rgba(31,41,37,.15);background:#fff;font-size:15px;font-weight:600;cursor:pointer;color:var(--ink)}
+.slot.sel{background:var(--forest);color:#fff;border-color:var(--forest)}
+.slot:disabled{opacity:.35;text-decoration:line-through}
+.slot.immediate{grid-column:1/-1;background:var(--mist);border-color:var(--forest);color:var(--forest);font-size:16px}
+.slot.immediate.sel{background:var(--forest);color:#fff}
+.slotEmpty{grid-column:1/-1;text-align:center}
+.payOptions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+.payOption{display:flex;flex-direction:column;gap:4px;align-items:flex-start;min-height:44px;padding:14px;border-radius:16px;border:1px solid rgba(31,41,37,.15);background:#fff;cursor:pointer;text-align:left;color:var(--ink)}
+.payOption strong{font-size:16px}
+.payOption span{color:rgba(31,41,37,.55);font-size:13px;line-height:1.4}
+.payOption.sel{border-color:var(--terracotta);outline:2px solid var(--terracotta);background:rgba(217,111,61,.05)}
+.payOption:disabled{opacity:.5}
+.cancelReqList{border:1px solid rgba(31,41,37,.1);border-radius:12px;padding:10px 12px;margin:10px 0;background:var(--paper)}
+.cancelReqList p{margin:4px 0;font-size:14px}
+.reqStatus.pending{color:var(--terracotta)}
+.reqStatus.approved{color:var(--forest)}
+.reqStatus.rejected{color:#b3261e}
+.chatBox{max-height:340px;overflow-y:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:8px;padding:12px 2px;margin-top:6px}
+.chatRow{display:flex}
+.chatRow.mine{justify-content:flex-end}
+.chatRow.theirs{justify-content:flex-start}
+.chatBubble{max-width:82%;padding:10px 14px;border-radius:16px;font-size:15px;line-height:1.55;white-space:pre-wrap;word-break:break-word}
+.chatBubble.customer{background:var(--forest);color:#fff;border-bottom-right-radius:4px}
+.chatBubble.system{background:var(--mist);color:var(--ink);border-bottom-left-radius:4px}
+.chatBubble.store{background:#fdf1ea;color:var(--ink);border:1px solid rgba(217,111,61,.35);border-bottom-left-radius:4px}
+.chatFrom{display:block;font-size:12px;font-weight:700;color:var(--terracotta);margin-bottom:2px}
+.chatEmpty{text-align:center;margin:12px 0}
+.chatQuick{display:flex;gap:8px;margin:6px 0 10px}
+.chatInputRow{display:flex;gap:8px;align-items:stretch}
+.chatInput{flex:1;min-width:0}
+.chatSend{flex:none;min-height:48px}
+.headActions{display:flex;align-items:center;gap:8px;flex:none}
+.bellBtn{position:relative;width:44px;height:44px;min-height:44px;border:1px solid rgba(255,255,255,.35);border-radius:999px;background:rgba(255,255,255,.12);color:#fff;display:grid;place-items:center;cursor:pointer;padding:0}
+.bellBadge{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:var(--terracotta);color:#fff;font-size:12px;font-weight:800;display:grid;place-items:center;border:2px solid var(--forest)}
+.noticeSheet h2{margin-bottom:4px}
+.noticeSheet .sheetBody{display:flex;flex-direction:column;gap:8px}
+.noticeItem{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;min-height:56px;text-align:left;background:#fff;border:1px solid rgba(31,41,37,.08);border-radius:14px;padding:12px 14px;cursor:pointer;color:var(--ink)}
+.noticeItemBody{display:flex;flex-direction:column;gap:2px;min-width:0}
+.noticeItemBody strong{font-size:16px;line-height:1.35}
+.noticeItemBody .muted{font-size:13px}
+.noticeTime{flex:none;color:rgba(31,41,37,.45);font-size:13px;white-space:nowrap}
+.scanPrompt{display:inline-block;background:var(--mist);color:var(--forest);font-weight:700;border-radius:999px;padding:9px 16px;margin:10px 0 0;font-size:15px;line-height:1.4}
+@media (max-width:380px){.nav button{font-size:12px}.liffv2 h1{font-size:25px}.balance{font-size:60px}.grid2{gap:10px}.productName{font-size:16px}.productRow{gap:12px;padding:14px}.productTile{width:72px;height:72px;font-size:36px}.productBtn{min-width:92px;padding:11px 14px}.slotGrid{grid-template-columns:repeat(3,1fr)}}
+`;

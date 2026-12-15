@@ -19,6 +19,8 @@ export type PointChannelRules = {
 export type PosPointRules = {
   online: PointChannelRules;
   pos: PointChannelRules;
+  // 會員中心填補個人資料一次性回饋點數（後台可調，預設 20，0=關閉）
+  profileRewardPoints: number;
 };
 
 export type ResolvedPosPointMultiplier = {
@@ -50,10 +52,18 @@ function channelDefaults(channel: 'online' | 'pos'): PointChannelRules {
   };
 }
 
+export const DEFAULT_PROFILE_REWARD_POINTS = 20;
 export const DEFAULT_POS_POINT_RULES: PosPointRules = {
   online: channelDefaults('online'),
   pos: channelDefaults('pos'),
+  profileRewardPoints: DEFAULT_PROFILE_REWARD_POINTS,
 };
+
+export function parseProfileRewardPoints(value: unknown): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return DEFAULT_PROFILE_REWARD_POINTS;
+  return Math.min(1000, Math.max(0, Math.floor(n)));
+}
 
 function asRecord(value: unknown, label: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label}設定格式錯誤`);
@@ -118,23 +128,32 @@ export function parsePosPointRules(value: unknown): PosPointRules {
   // Backward compatibility: old records were POS-only. Preserve them for POS,
   // while giving online orders their own configurable default channel.
   if (!root.online || !root.pos) {
-    return { online: DEFAULT_POS_POINT_RULES.online, pos: parseChannel(value, '現場 POS') };
+    return { online: DEFAULT_POS_POINT_RULES.online, pos: parseChannel(value, '現場 POS'), profileRewardPoints: parseProfileRewardPoints(root.profileRewardPoints) };
   }
   return {
     online: parseChannel(root.online, '網頁訂購'),
     pos: parseChannel(root.pos, '現場 POS'),
+    profileRewardPoints: parseProfileRewardPoints(root.profileRewardPoints),
   };
 }
 
+// 倍率不疊加、取最高：一般／活動（期間內）／手動（期間內）三者只取
+// 最大值，絕不相乘。同倍率時手動 > 活動 > 一般（標籤以較具體者為準）。
+// 生日倍率目前後端沒有會員生日資料來源、尚未啟用；日後加入時應併入
+// 下方候選一起取最高，不可與活動倍率相乘。
 export function resolvePosPointMultiplier(rules: PointChannelRules, orderTimestamp: number | null, channelLabel: string): ResolvedPosPointMultiplier {
+  const candidates: ResolvedPosPointMultiplier[] = [
+    { multiplier: rules.standardMultiplier, source: 'standard', label: `${channelLabel}一般倍率 ${rules.standardMultiplier}x` },
+  ];
   if (orderTimestamp !== null && Number.isFinite(orderTimestamp)) {
     const { manualOverride, campaign } = rules;
-    if (manualOverride.enabled && orderTimestamp >= manualOverride.startAt && orderTimestamp < manualOverride.endAt) {
-      return { multiplier: manualOverride.multiplier, source: 'manual', label: `${channelLabel}手動調整 ${manualOverride.multiplier}x：${manualOverride.reason}` };
-    }
     if (campaign.enabled && orderTimestamp >= campaign.startAt && orderTimestamp < campaign.endAt) {
-      return { multiplier: campaign.multiplier, source: 'campaign', label: `${channelLabel}${campaign.name} ${campaign.multiplier}x` };
+      candidates.push({ multiplier: campaign.multiplier, source: 'campaign', label: `${channelLabel}${campaign.name} ${campaign.multiplier}x` });
+    }
+    if (manualOverride.enabled && orderTimestamp >= manualOverride.startAt && orderTimestamp < manualOverride.endAt) {
+      candidates.push({ multiplier: manualOverride.multiplier, source: 'manual', label: `${channelLabel}手動調整 ${manualOverride.multiplier}x：${manualOverride.reason}` });
     }
   }
-  return { multiplier: rules.standardMultiplier, source: 'standard', label: `${channelLabel}一般倍率 ${rules.standardMultiplier}x` };
+  // candidates 依一般→活動→手動排列，>= 讓同倍率時後者（較具體）勝出。
+  return candidates.reduce((best, candidate) => (candidate.multiplier >= best.multiplier ? candidate : best));
 }

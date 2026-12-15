@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getLiffReturnUrl } from '@/lib/linepay';
+import { getLiffV2Url } from '@/lib/linepay';
 
 export const runtime = 'nodejs';
 
@@ -11,7 +11,7 @@ export const runtime = 'nodejs';
 export async function GET(request: Request) {
   const incomingUrl = new URL(request.url);
   const orderNo = incomingUrl.searchParams.get('orderId');
-  const returnUrl = new URL(getLiffReturnUrl());
+  const returnUrl = new URL(getLiffV2Url({ tab: 'service', orderNo: orderNo ? orderNo.slice(0, 160) : undefined }));
   returnUrl.searchParams.set('payment', 'cancelled');
   if (orderNo) returnUrl.searchParams.set('orderId', orderNo.slice(0, 160));
   return NextResponse.redirect(returnUrl);

@@ -26,6 +26,21 @@ function serviceAccount() {
   throw new Error('Firebase Admin SDK 尚未設定服務帳號，請設定 FIREBASE_SERVICE_ACCOUNT_JSON，或 FIREBASE_PROJECT_ID、FIREBASE_CLIENT_EMAIL、FIREBASE_PRIVATE_KEY');
 }
 
+// env 值可能帶首尾空白/換行（貼上時常見），未 trim 會連到錯誤的 RTDB host，
+// 造成寫入端與讀取端（POS）查不到同一節點。一律 trim 並去掉尾端斜線。
+export function firebaseDatabaseUrl() {
+  return (process.env.FIREBASE_DATABASE_URL?.trim() || DEFAULT_DATABASE_URL).replace(/\/+$/, '');
+}
+
+// 只回 host 供 log 對照兩端是否同一顆 DB，不洩漏完整 URL。
+export function firebaseDatabaseHost() {
+  try {
+    return new URL(firebaseDatabaseUrl()).host;
+  } catch {
+    return 'invalid-database-url';
+  }
+}
+
 export function getFirebaseAdminApp() {
   if (cachedApp) return cachedApp;
   const existing = getApps()[0];
@@ -36,7 +51,7 @@ export function getFirebaseAdminApp() {
   const account = serviceAccount();
   cachedApp = initializeApp({
     credential: cert(account),
-    databaseURL: process.env.FIREBASE_DATABASE_URL || DEFAULT_DATABASE_URL,
+    databaseURL: firebaseDatabaseUrl(),
   });
   return cachedApp;
 }

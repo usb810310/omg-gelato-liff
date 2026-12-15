@@ -1,10 +1,16 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { adminDatabaseRef } from '@/lib/firebase-admin';
 import { isOrderTerminal } from '@/lib/order-status';
-import { DEFAULT_POS_POINT_RULES, parsePosPointRules, resolvePosPointMultiplier } from '@/lib/pos-point-rules';
+import { DEFAULT_POS_POINT_RULES, parsePosPointRules, parseProfileRewardPoints, resolvePosPointMultiplier } from '@/lib/pos-point-rules';
 import { isMemberRewardType, MEMBER_REWARD_OPTIONS, type MemberRewardType } from '@/lib/member-rewards';
 
-const ELIGIBLE_PRODUCTS = new Set(['OMG獨享杯', 'OMG雙重奏']);
+// 每件商品回饋點數（店主 2026-12-14 定案）：獨享杯 10 點、雙重奏 12 點、
+// 分享盒及其他商品 0 點。倍率活動再乘上此基礎點數（不疊加取最高，見
+// pos-point-rules）。總點數不封頂、不歸零，兌換只扣該券成本、餘額保留。
+export const PRODUCT_BASE_POINTS: Record<string, number> = {
+  'OMG獨享杯': 10,
+  'OMG雙重奏': 12,
+};
 // 門市會員 QR 由 POS 掃描後綁定現場訂單；token 本身短效且只能使用一次。
 export const IN_STORE_MEMBER_QR_ENABLED = true;
 
@@ -15,7 +21,7 @@ export const POINTS_ACTIVATED_AT = Date.parse('2026-11-11T04:27:02.000Z');
 export type LineMember = { userId: string; displayName: string; pictureUrl?: string };
 export type MemberPointEntry = {
   delta: number;
-  type: 'pos_purchase' | 'order_reward' | 'legacy_line_reward_migration' | 'order_reward_reversal' | 'reward_redemption';
+  type: 'pos_purchase' | 'order_reward' | 'legacy_line_reward_migration' | 'order_reward_reversal' | 'reward_redemption' | 'profile_completion';
   sourceLabel: string;
   createdAt: number;
   orderNo?: string;
@@ -89,7 +95,10 @@ function quantityOf(item: PointOrderItem) {
 }
 
 export function calculatePosPoints(items: PointOrderItem[] | undefined) {
-  return (items || []).reduce((total, item) => total + (ELIGIBLE_PRODUCTS.has(normalizeProductName(item.name)) ? quantityOf(item) : 0), 0);
+  return (items || []).reduce(
+    (total, item) => total + (PRODUCT_BASE_POINTS[normalizeProductName(item.name)] || 0) * quantityOf(item),
+    0,
+  );
 }
 
 async function firebaseJson<T>(path: string) {
@@ -380,6 +389,21 @@ async function updatePointsReversalStatus(
 
 export async function earnOnlineOrderPoints({ accessToken, orderNo, orderId }: { accessToken: string; orderNo: string; orderId: string }) {
   const member = await getLineMember(accessToken);
+  return earnOnlineOrderPointsForMember(member, orderNo, orderId);
+}
+
+/**
+ * 伺服器端入點（LINE Pay 付款確認成功時呼叫，沒有會員 accessToken）。
+ * 仍以訂單綁定的 userId 為準，並走同一套冪等帳本（entryId 相同），
+ * 與 POS 現場入點／award-order 重複呼叫不會重複入點。
+ * 只有 orderIsSettled（LINE Pay paid）才入點；取消／退款由 reverseOrderPoints 回收。
+ */
+export async function earnOnlineOrderPointsByUserId({ userId, orderNo, orderId }: { userId: string; orderNo: string; orderId: string }) {
+  if (!userId) throw new Error('訂單未綁定 LINE 會員');
+  return earnOnlineOrderPointsForMember({ userId, displayName: '' }, orderNo, orderId);
+}
+
+async function earnOnlineOrderPointsForMember(member: LineMember, orderNo: string, orderId: string) {
   const order = await findOrderByNo(String(orderNo), orderId);
   if (!order) throw new Error('找不到相符的線上訂單');
   if (order.isTest === true) throw new Error('測試訂單不能發送會員點數');
@@ -451,6 +475,17 @@ export async function earnOnlineOrderPoints({ accessToken, orderNo, orderId }: {
   if (ambiguousLegacyEntryDetected) throw new Error('此訂單編號已有舊點數紀錄且無法唯一對應，請管理員核對後再操作');
   const account = result.snapshot.val() as MemberPointsAccount;
   await reverseIfOrderIsTerminal(orderKey, orderId);
+  // 標記已入點（與 POS 入點一致）；訂單若已取消則不覆寫，回收流程會處理。
+  await adminDatabaseRef(`orders/${orderId}`).transaction((current) => {
+    if (!current || isOrderTerminal(current)) return;
+    return {
+      ...current,
+      pointsAwardStatus: 'awarded',
+      pointsAwardedAt: new Date().toISOString(),
+      pointsAwardMultiplier: multiplier,
+      pointsAwardRuleSource: appliedRule.source,
+    };
+  }).catch((e) => console.error('標記線上訂單已入點失敗', e));
   const ledgerEntry = account.entries?.[processedEntryId];
   return {
     member,
@@ -716,4 +751,44 @@ export async function redeemMemberRewardQrClaim(token: string, staffUid: string,
   const voucher = account.rewardVouchers?.[claim.voucherId];
   if (!voucher || voucher.status !== 'redeemed') throw new MemberRewardError('兌換券核銷狀態不明，請勿重複交付商品並重新查詢', 503);
   return { voucher: { id: voucher.id, rewardType: voucher.rewardType, title: voucher.title, pointsCost: voucher.pointsCost, status: voucher.status, issuedAt: voucher.issuedAt, redeemedAt: voucher.redeemedAt }, alreadyProcessed };
+}
+
+
+// 會員中心填補個人資料一次性回饋：冪等 entryId 固定，同一會員只入帳一次，
+// 重送/連點回 alreadyProcessed。點數後台可調（posPointSettings/current.profileRewardPoints，預設 20）。
+export async function awardProfileCompletionPoints(userId: string) {
+  const settings = (await adminDatabaseRef('posPointSettings/current').get()).val() as Record<string, unknown> | null;
+  const points = parseProfileRewardPoints(settings?.profileRewardPoints);
+  const entryId = `profile_${createHash('sha256').update(userId).digest('hex').slice(0, 24)}`;
+  const path = `memberPoints/${encodeURIComponent(memberKey(userId))}`;
+  let alreadyProcessed = false;
+  let awardedPoints = points;
+  const result = await adminDatabaseRef(path).transaction((current) => {
+    alreadyProcessed = false;
+    const account = (current || { balance: 0, entries: {} }) as MemberPointsAccount;
+    const entries = account.entries || {};
+    if (entries[entryId]) {
+      alreadyProcessed = true;
+      awardedPoints = Number(entries[entryId].delta || 0);
+      return account;
+    }
+    if (points <= 0) { awardedPoints = 0; return account; }
+    const entry: MemberPointEntry = {
+      delta: points,
+      type: 'profile_completion',
+      sourceLabel: '填補個人資料回饋',
+      createdAt: Date.now(),
+      channel: 'member',
+      idempotencyKey: entryId,
+    };
+    return { ...account, balance: Math.max(0, Number(account.balance || 0)) + points, updatedAt: Date.now(), entries: { ...entries, [entryId]: entry } };
+  });
+  if (!result.committed) throw new Error('會員點數正在被其他交易更新，請重新操作一次');
+  const account = result.snapshot.val() as MemberPointsAccount;
+  return { points: awardedPoints, balance: Math.max(0, Number(account?.balance || 0)), alreadyProcessed };
+}
+
+export async function getProfileRewardPoints() {
+  const settings = (await adminDatabaseRef('posPointSettings/current').get()).val() as Record<string, unknown> | null;
+  return parseProfileRewardPoints(settings?.profileRewardPoints);
 }

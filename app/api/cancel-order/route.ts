@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { cancelWaitingOrder, OrderCancellationError } from '@/lib/linepay';
+import { createCancelRequest } from '@/lib/cancel-requests';
 
 export const runtime = 'nodejs';
 
@@ -11,6 +11,7 @@ const corsHeaders = {
 
 type LineIdToken = {
   userId?: string;
+  displayName?: string;
 };
 
 async function verifyLineAccessToken(accessToken: string) {
@@ -45,20 +46,29 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, error: '登入驗證已失效，請重新開啟 LINE 頁面' }, { status: 401, headers: corsHeaders });
     }
 
-    const result = await cancelWaitingOrder(orderNo, orderId || undefined, lineUser.userId);
+    // 店主 2026-12-15 定案：客人不能直接取消。此端點（舊 LIFF／公開菜單頁
+    // 仍會呼叫）改為建立取消申請等店家在 POS 同意，不直接取消、不發 Push，
+    // 避免舊入口繞過店家確認。新版 LIFF 只在指定訂單卡內申請。
+    const result = await createCancelRequest({
+      userId: lineUser.userId,
+      displayName: lineUser.displayName || '',
+      message: '取消訂單',
+      source: 'cancel-order-api',
+      orderId: orderId || undefined,
+      orderNo,
+    });
+    const accepted = result.outcome === 'created' || result.outcome === 'duplicate';
     return NextResponse.json({
-      success: true,
-      refunded: Boolean(result?.refunded),
-      refundPending: Boolean(result?.refundPending),
-      retried: Boolean(result?.retried),
-      pointsReversalPending: Boolean(result?.pointsReversalPending),
-    }, { headers: corsHeaders });
+      success: accepted,
+      cancelled: false,
+      cancelRequestStatus: result.request?.status || null,
+      outcome: result.outcome,
+      message: result.replyText,
+      ...(accepted ? {} : { error: result.replyText }),
+    }, { status: accepted ? 200 : 409, headers: corsHeaders });
   } catch (error) {
-    if (error instanceof OrderCancellationError) {
-      return NextResponse.json({ success: false, error: error.message }, { status: error.statusCode, headers: corsHeaders });
-    }
-    console.error('顧客取消訂單失敗:', error);
-    const message = error instanceof Error ? error.message : '取消訂單失敗，請稍後再試';
+    console.error('顧客取消申請失敗:', error);
+    const message = error instanceof Error ? error.message : '取消申請失敗，請稍後再試';
     return NextResponse.json({ success: false, error: message }, { status: 500, headers: corsHeaders });
   }
 }

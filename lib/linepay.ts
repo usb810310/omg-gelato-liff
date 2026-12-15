@@ -56,6 +56,34 @@ export function getLiffReturnUrl() {
   return process.env.NEXT_PUBLIC_LIFF_URL || 'https://liff.line.me/2011536222-v4OvTSup';
 }
 
+/**
+ * 新版五分頁 LIFF 入口（小卡按鈕、LINE Pay 回跳共用）。
+ *
+ * Preview 必須直連 Preview 的 /liff-v2，絕不能用 LIFF URL：
+ * 公開 LIFF 的 endpoint 目前仍指向正式站舊版，舊頁不解析 ?tab=，
+ * 小卡「查看訂單／點數核銷」會被帶回舊首頁（2026-12-14 店主實測根因：
+ * Preview 未設定 LIFF_V2_URL、NEXT_PUBLIC_LIFF_URL 又只在 production，
+ * 按鈕因此組出 liff.line.me/...?tab=... 連到舊版）。
+ * Vercel 系統變數 VERCEL_BRANCH_URL 是本分支的固定 Preview 網域，
+ * 不需再手動設定 env；LIFF_V2_URL 仍可覆寫（例如切換過渡期）。
+ *
+ * Production 維持 LIFF URL：合併並把 LIFF endpoint 切到 /liff-v2 後，
+ * ?tab=service&orderNo=... 會由新版頁面解析（同時支援 liff.state）。
+ * 注意合併與切 endpoint 要同步做，否則正式小卡仍會連到舊頁。
+ */
+export function getLiffV2Url(params: Record<string, string | undefined> = {}) {
+  const previewHost = process.env.VERCEL_BRANCH_URL || process.env.VERCEL_URL;
+  const base = process.env.LIFF_V2_URL
+    || (process.env.VERCEL_ENV === 'preview' && previewHost
+      ? `https://${previewHost}/liff-v2`
+      : getLiffReturnUrl());
+  const url = new URL(base);
+  for (const [key, value] of Object.entries(params)) {
+    if (value) url.searchParams.set(key, value);
+  }
+  return url.toString();
+}
+
 function encodeLargeIntegers(text: string) {
   return text.replace(/:\s*(\d{16,})(?=\s*[,}])/g, ': "$1"');
 }
