@@ -35,6 +35,9 @@ export type CancelOrderRecord = {
   key: string;
   orderNo?: string | number;
   pickupNo?: string | number;
+  pickupCode?: string | number;
+  pickupNumber?: string | number;
+  displayNo?: string | number;
   userId?: string | null;
   status?: string;
   payment?: string;
@@ -187,8 +190,16 @@ export type CancelRequestResult = {
   order: CancelOrderRecord | null;
 };
 
+export function pickupNoOf(order: CancelOrderRecord) {
+  // 舊訂單取餐號可能只寫在 pickupCode/pickupNumber/displayNo（POS 同一組容錯），
+  // 不能拿 orderNo 冒充取餐號顯示（2026-12-15 店主實測搜不到該號）。
+  const value = order.pickupNo || order.pickupCode || order.pickupNumber || order.displayNo;
+  return value ? String(value) : '';
+}
+
 function pickupLabel(order: CancelOrderRecord) {
-  return `取餐號 ${order.pickupNo || order.orderNo}`;
+  const pickupNo = pickupNoOf(order);
+  return pickupNo ? `取餐號 ${pickupNo}` : `訂單編號 ${order.orderNo}`;
 }
 
 // 建立取消申請（不直接取消訂單）。orderId 有給就綁該筆（仍驗本人），
@@ -314,7 +325,7 @@ export async function createCancelRequest(input: {
     id: requestId,
     orderId: target.key,
     orderNo: String(target.orderNo ?? ''),
-    pickupNo: String(target.pickupNo || target.orderNo || ''),
+    pickupNo: pickupNoOf(target),
     memberKey: memberKeyFor(input.userId),
     lineUserId: input.userId,
     displayName: input.displayName || '',

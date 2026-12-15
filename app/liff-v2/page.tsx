@@ -42,7 +42,7 @@ const PRODUCTS = [
 type Tab = 'home' | 'points' | 'qr' | 'service' | 'member';
 type Flavor = { id: string; name: string; soldOut: boolean; sortOrder: number };
 type CartItem = { name: string; price: number; qty: number; flavors: string[]; points: number };
-type Order = Record<string, unknown> & { id?: string; orderNo?: string; pickupNo?: string; status?: string; total?: number; payment?: string; paymentStatus?: string; paymentMethod?: string; pickupDate?: string; pickupTime?: string; items?: Array<{ name?: string; qty?: number; flavorDisplay?: string }> };
+type Order = Record<string, unknown> & { id?: string; orderNo?: string; pickupNo?: string; pickupCode?: string; pickupNumber?: string; displayNo?: string; status?: string; total?: number; payment?: string; paymentStatus?: string; paymentMethod?: string; pickupDate?: string; pickupTime?: string; items?: Array<{ name?: string; qty?: number; flavorDisplay?: string }> };
 type Points = { balance?: number; entries?: Record<string, { delta?: number; type?: string; sourceLabel?: string; createdAt?: number; orderNo?: string }>; rewardVouchers?: Record<string, { id?: string; title?: string; pointsCost?: number; status?: string; issuedAt?: number }> };
 // 舊官方集點卡轉移狀態（唯讀）：由 POS 店員核對章數後寫入，客人不能自己領點。
 type LegacyCardTransfer = { transferred: boolean; stamps?: number; points?: number; transferredAt?: number | string; balance?: number };
@@ -575,7 +575,7 @@ export default function LiffV2() {
   };
   const requestCancelOrder = (order: Order) => {
     document.getElementById('store-chat')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    void sendChat(`取消訂單（取餐號 ${order.pickupNo || order.orderNo}）`, order);
+    void sendChat(`取消訂單（${order.pickupNo || order.pickupCode || order.pickupNumber || order.displayNo ? `取餐號 ${order.pickupNo || order.pickupCode || order.pickupNumber || order.displayNo}` : `訂單編號 ${order.orderNo}`}）`, order);
   };
 
   const submitWish = async () => {
@@ -857,7 +857,7 @@ export default function LiffV2() {
               && (o.paymentMethod === 'ONSITE_LINEPAY' || o.payment === 'LINE Pay' || o.payment === '付款處理中' || o.payment === '付款失敗');
             return (
             <article key={String(o.id || o.orderNo)} id={`order-${o.orderNo}`} className={`card ${isHighlighted ? 'highlight' : ''}`}>
-              <p className="row"><strong>取餐號 {o.pickupNo || o.orderNo}</strong><span className="chip">{STATUS_LABEL[String(o.status || '')] || o.status}</span></p>
+              <p className="row"><strong>{o.pickupNo || o.pickupCode || o.pickupNumber || o.displayNo ? `取餐號 ${o.pickupNo || o.pickupCode || o.pickupNumber || o.displayNo}` : `訂單編號 ${o.orderNo}`}</strong><span className="chip">{STATUS_LABEL[String(o.status || '')] || o.status}</span></p>
               <p className="muted">訂單編號 {o.orderNo}{o.pickupTime ? `・${o.pickupTime === 'immediate' ? '立即取餐' : `${o.pickupDate || ''} ${o.pickupTime}`} 取餐` : ''}</p>
               {(o.items || []).map((i, idx) => <p key={idx} className="muted">{i.name}（{i.flavorDisplay}）×{i.qty}</p>)}
               <p className="row"><span className="muted">{paid ? '已付款' : o.paymentMethod === 'ONSITE_LINEPAY' || o.payment === 'LINE Pay' ? 'LINE Pay 待付款' : '現場付款'}</span><strong>${o.total}</strong></p>
