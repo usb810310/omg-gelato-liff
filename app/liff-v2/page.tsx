@@ -82,7 +82,9 @@ const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = 
 // 並存 sessionStorage，登入回來（redirectUri 不能帶參數，否則與 Callback URL
 // 不符被 LINE 擋）再還原到小卡指定的分頁，還原後清除避免之後開首頁又跳舊分頁。
 const ENTRY_KEY = 'omg-liff-v2-entry';
-const BUILD_MARKER = 'Preview 2026-12-16 舊卡轉移・店員掃描後才顯示開始轉移';
+const BUILD_MARKER = 'Preview 2026-12-16 已轉移卡可移除・點數卡轉移Get浮水印';
+// 已轉移卡片移除狀態：綁 LINE userId 存 localStorage，換帳號不會誤隱藏；只隱藏已轉移卡，未轉移入口不受影響。
+const legacyCardDismissedKey = (userId: string) => `omg-liff-v2-legacy-card-dismissed:${userId}`;
 function entryParams(): { params: URLSearchParams; fromUrl: boolean } {
   const params = new URLSearchParams();
   if (typeof window === 'undefined') return { params, fromUrl: false };
@@ -208,6 +210,8 @@ export default function LiffV2() {
   const [points, setPoints] = useState<Points | null>(null);
   const [legacyCard, setLegacyCard] = useState<LegacyCardTransfer | null>(null);
   const [legacyCardError, setLegacyCardError] = useState(false);
+  const [legacyCardDismissed, setLegacyCardDismissed] = useState(false);
+  const [confirmRemoveLegacyCard, setConfirmRemoveLegacyCard] = useState(false);
   const [transferQr, setTransferQr] = useState<{ dataUrl: string; content: string; token: string; expiresAt: number } | null>(null);
   // 店員掃描驗證後才顯示「開始轉移」：未掃描前客人看不到按鈕與用途說明（店主定案，防破解）。
   const [transferScanned, setTransferScanned] = useState<{ claimExpiresAt: number } | null>(null);
@@ -246,6 +250,13 @@ export default function LiffV2() {
   const [profileReward, setProfileReward] = useState<{ points: number; claimed: boolean }>({ points: 20, claimed: false });
   const [savingProfile, setSavingProfile] = useState(false);
   const tokenRef = useRef('');
+
+  // 讀取此 LINE 帳號是否已手動移除「已轉移」卡片（重新整理/重開 LIFF 不再顯示）。
+  useEffect(() => {
+    if (!profile?.userId) { setLegacyCardDismissed(false); return; }
+    try { setLegacyCardDismissed(localStorage.getItem(legacyCardDismissedKey(profile.userId)) === '1'); }
+    catch { setLegacyCardDismissed(false); }
+  }, [profile?.userId]);
 
   // 小卡深連結：mount 後、liff.init 前先套用 tab/orderNo（effect 依宣告順序執行）。
   useEffect(() => {
@@ -791,11 +802,13 @@ export default function LiffV2() {
       {tab === 'points' && (
         <section>
           <article className="pointsCard">
+            {legacyCard?.transferred && <span className="transferWatermark" aria-hidden="true">轉移Get</span>}
             <p className="pointsKicker">MY POINTS</p>
             <div className="balanceRow"><span className="balance">{balance}</span><span className="balanceUnit">點</span></div>
             <div className="progress" role="img" aria-label={`目前進度 ${segmentPoints} / 100 點`}><span style={{ width: `${segmentPoints}%` }} /></div>
             <p className="pointsHint">{`目前進度 ${segmentPoints} / 100 點`}</p>
           </article>
+          {!(legacyCard?.transferred && legacyCardDismissed) && (<>
           <h2>舊集點卡轉移</h2>
           <article className="card">
             {!profile ? (
@@ -805,6 +818,7 @@ export default function LiffV2() {
                 <p className="row"><strong>已轉移 {legacyCard.stamps ?? 0} 章 = {legacyCard.points ?? 0} 點</strong>
                   {formatTransferDate(legacyCard.transferredAt) && <span className="muted">{formatTransferDate(legacyCard.transferredAt)}</span>}</p>
                 <p className="muted">舊集點卡點數已轉入目前餘額，同一 LINE 帳號只能轉一次。</p>
+                <button type="button" className="btn removeLegacyBtn" onClick={() => setConfirmRemoveLegacyCard(true)}>移除這張卡片</button>
               </>
             ) : legacyCardError ? (
               <>
@@ -852,6 +866,7 @@ export default function LiffV2() {
               <p className="muted">轉移狀態查詢中…</p>
             )}
           </article>
+          </>)}
           <h2>兌換好禮</h2>
           <div className="grid2">
           {MEMBER_REWARD_OPTIONS.map((r) => (
@@ -991,6 +1006,26 @@ export default function LiffV2() {
         </section>
       )}
 
+      {confirmRemoveLegacyCard && (
+        <div className="confirmWrap" onClick={() => setConfirmRemoveLegacyCard(false)}>
+          <div className="confirmCard" role="dialog" aria-modal="true" aria-label="確認移除已轉移卡片" onClick={(e) => e.stopPropagation()}>
+            <h2>移除這張卡片？</h2>
+            <p className="muted">移除後此卡片不再顯示，點數不受影響，仍保留在目前餘額中。</p>
+            <div className="confirmActions">
+              <button type="button" className="btn confirmCancel" onClick={() => setConfirmRemoveLegacyCard(false)}>取消</button>
+              <button type="button" className="btn primary confirmRemove" onClick={() => {
+                if (profile?.userId) {
+                  try { localStorage.setItem(legacyCardDismissedKey(profile.userId), '1'); } catch { /* 存不進去仍先關閉本次顯示 */ }
+                }
+                setLegacyCardDismissed(true);
+                setConfirmRemoveLegacyCard(false);
+                showToast('已移除，之後不再顯示');
+              }}>確認移除</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {picking && (
         <div className="sheetWrap" onClick={() => setPicking(null)}>
           <div className="sheet" role="dialog" aria-modal="true" aria-label={`選擇${picking.name}口味`} onClick={(e) => e.stopPropagation()}>
@@ -1099,7 +1134,18 @@ html,body{background:#f6f5f0}
 button.chip{cursor:pointer}
 .btnChip.sel{background:var(--forest);color:#fff;border-color:var(--forest)}
 .center{text-align:center}
-.pointsCard{background:linear-gradient(135deg,var(--forest),#0f2e26);border-radius:24px;padding:26px 24px;color:#fff;box-shadow:var(--soft);margin:6px 0 4px}
+.pointsCard{position:relative;overflow:hidden;background:linear-gradient(135deg,var(--forest),#0f2e26);border-radius:24px;padding:26px 24px;color:#fff;box-shadow:var(--soft);margin:6px 0 4px}
+.pointsCard>*{position:relative;z-index:1}
+.pointsCard>.transferWatermark{position:absolute;z-index:0;right:10px;bottom:14px;transform:rotate(-16deg);font-size:30px;font-weight:900;letter-spacing:.04em;color:rgba(255,255,255,.16);pointer-events:none;user-select:none;white-space:nowrap}
+.removeLegacyBtn{min-height:44px;margin-top:10px;padding:11px 18px}
+.confirmWrap{position:fixed;inset:0;background:rgba(31,41,37,.45);z-index:70;display:flex;align-items:center;justify-content:center;padding:24px}
+.confirmCard{background:#fff;border-radius:24px;padding:24px;text-align:left;max-width:340px;width:100%;box-shadow:var(--soft)}
+.confirmCard h2{margin:0 0 10px}
+.confirmCard p{margin:0}
+.confirmActions{display:flex;gap:10px;margin-top:20px}
+.confirmActions .btn{flex:1;min-height:48px;padding:13px 12px;font-size:16px}
+.confirmCancel{background:var(--mist);color:var(--forest)}
+.confirmRemove{background:var(--terracotta);color:#fff}
 .pointsKicker{letter-spacing:.2em;font-weight:800;font-size:13px;margin:0;color:#eda27a}
 .balanceRow{display:flex;align-items:baseline;gap:8px;margin:6px 0 4px}
 .balance{font-size:72px;font-weight:800;line-height:1.05;letter-spacing:-.02em}
