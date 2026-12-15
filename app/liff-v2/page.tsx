@@ -82,7 +82,7 @@ const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = 
 // 並存 sessionStorage，登入回來（redirectUri 不能帶參數，否則與 Callback URL
 // 不符被 LINE 擋）再還原到小卡指定的分頁，還原後清除避免之後開首頁又跳舊分頁。
 const ENTRY_KEY = 'omg-liff-v2-entry';
-const BUILD_MARKER = 'Preview 2026-12-16 舊卡轉移・開始轉移直達集點卡';
+const BUILD_MARKER = 'Preview 2026-12-16 舊卡轉移・店員掃描後才顯示開始轉移';
 function entryParams(): { params: URLSearchParams; fromUrl: boolean } {
   const params = new URLSearchParams();
   if (typeof window === 'undefined') return { params, fromUrl: false };
@@ -208,7 +208,10 @@ export default function LiffV2() {
   const [points, setPoints] = useState<Points | null>(null);
   const [legacyCard, setLegacyCard] = useState<LegacyCardTransfer | null>(null);
   const [legacyCardError, setLegacyCardError] = useState(false);
-  const [transferQr, setTransferQr] = useState<{ dataUrl: string; content: string; expiresAt: number } | null>(null);
+  const [transferQr, setTransferQr] = useState<{ dataUrl: string; content: string; token: string; expiresAt: number } | null>(null);
+  // 店員掃描驗證後才顯示「開始轉移」：未掃描前客人看不到按鈕與用途說明（店主定案，防破解）。
+  const [transferScanned, setTransferScanned] = useState<{ claimExpiresAt: number } | null>(null);
+  const [transferClaimExpired, setTransferClaimExpired] = useState(false);
   const [transferQrBusy, setTransferQrBusy] = useState(false);
   const [orders, setOrders] = useState<Order[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -536,7 +539,9 @@ export default function LiffV2() {
       const r = await postJson('/api/member/legacy-card-transfer/qr', { accessToken: tokenRef.current });
       const content = typeof r.qrContent === 'string' && r.qrContent ? r.qrContent : `OMG-TRANSFER:${r.token}`;
       const dataUrl = await QRCode.toDataURL(content, { errorCorrectionLevel: 'M', margin: 2, width: 280, color: { dark: '#181512', light: '#ffffff' } });
-      setTransferQr({ dataUrl, content, expiresAt: Number(r.expiresAt || Date.now() + 90_000) });
+      setTransferScanned(null);
+      setTransferClaimExpired(false);
+      setTransferQr({ dataUrl, content, token: String(r.token || ''), expiresAt: Number(r.expiresAt || Date.now() + 90_000) });
     } catch (e) {
       setTransferQr(null);
       showToast(friendlyError(e instanceof Error ? e.message : '', '轉移驗證碼產生失敗，請稍後再試'));
@@ -555,6 +560,38 @@ export default function LiffV2() {
     } catch { /* 改用一般開啟方式 */ }
     window.open(LINE_REWARD_CARD_URL, '_blank', 'noopener,noreferrer');
   };
+
+  // 轉移 QR 產生後輪詢掃描狀態：POS 掃描驗證（寫入 claim）後才顯示「開始轉移」。
+  // 每 2 秒查一次，查到 claim 過期／已消耗／已轉移就停；QR 90 秒到期後
+  // 店員若已掃描，claim 還有 5 分鐘，故輪詢到 QR 到期 + 5 分鐘為止。
+  useEffect(() => {
+    if (!transferQr?.token || legacyCard?.transferred) return;
+    let stopped = false;
+    const check = async () => {
+      if (stopped || document.visibilityState !== 'visible' || !tokenRef.current) return;
+      if (Date.now() > transferQr.expiresAt + 5 * 60_000) { stopped = true; return; }
+      try {
+        const r = await postJson('/api/member/legacy-card-transfer/status', {
+          accessToken: tokenRef.current, transferToken: transferQr.token,
+        });
+        if (stopped) return;
+        if (r.transferred) { setLegacyCard(r as LegacyCardTransfer); setTransferScanned(null); stopped = true; return; }
+        if (r.qrScanned && Number(r.qrClaimExpiresAt) > Date.now()) {
+          setTransferScanned({ claimExpiresAt: Number(r.qrClaimExpiresAt) });
+          setTransferClaimExpired(false);
+        } else if (r.qrClaimExpired || r.qrUsed) {
+          setTransferScanned(null);
+          setTransferClaimExpired(Boolean(r.qrClaimExpired));
+          stopped = true;
+        }
+      } catch { /* 輪詢失敗下一輪再試，不打擾客人 */ }
+    };
+    void check();
+    const t = window.setInterval(() => void check(), 2000);
+    const onVisible = () => void check();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { stopped = true; window.clearInterval(t); document.removeEventListener('visibilitychange', onVisible); };
+  }, [transferQr, legacyCard?.transferred]);
 
   const redeem = async (rewardType: string, title: string) => {
     if (busy) return;
@@ -777,7 +814,12 @@ export default function LiffV2() {
             ) : legacyCard ? (
               <>
                 <p className="muted">帶舊集點卡到門市，店員核對章數後轉入新點數，1 章 = 10 點，同一 LINE 帳號只能轉一次。</p>
-                {transferQr && transferQr.expiresAt > now ? (
+                {transferScanned && transferScanned.claimExpiresAt > now ? (
+                  <div className="center">
+                    <p className="muted">店員已驗證，請按下方按鈕開啟集點卡給店員核對章數，截圖不算。請在 {Math.max(1, Math.ceil((transferScanned.claimExpiresAt - now) / 60000))} 分鐘內完成。</p>
+                    <button className="btn primary big" onClick={openRewardCard}>開始轉移</button>
+                  </div>
+                ) : transferQr && transferQr.expiresAt > now ? (
                   <div className="center">
                     <img src={transferQr.dataUrl} alt="舊集點卡轉移驗證碼" width={220} height={220} />
                     <p className="muted">請店員掃描驗證・{Math.max(0, Math.ceil((transferQr.expiresAt - now) / 1000))} 秒後失效</p>
@@ -800,13 +842,11 @@ export default function LiffV2() {
                   </div>
                 ) : (
                   <>
-                    {transferQr && <p className="muted">驗證碼已過期，請重新產生後再出示給店員。</p>}
+                    {transferQr && <p className="muted">{transferClaimExpired ? '驗證已逾時，請重新產生驗證碼後再出示給店員。' : '驗證碼已過期，請重新產生後再出示給店員。'}</p>}
                     <button className="btn primary big" disabled={transferQrBusy} onClick={() => void showTransferQr()}>
                       {transferQrBusy ? '產生中…' : '產生轉移驗證碼'}</button>
                   </>
                 )}
-                <p className="muted">店員掃描後，按下方按鈕即時開啟集點卡給店員核對章數，截圖不算。</p>
-                <button className="btn big" onClick={openRewardCard}>開始轉移</button>
               </>
             ) : (
               <p className="muted">轉移狀態查詢中…</p>

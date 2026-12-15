@@ -11,6 +11,10 @@ export const runtime = 'nodejs';
 // 向 LINE 驗證的 token 為準（與 /api/member/points 相同的 accessToken 寫法；
 // 另接受 idToken，LINE_CHANNEL_ID 有設定時以 LINE verify 端點驗證），
 // 不接受前端傳入的 userId。
+// 另可帶 transferToken 查詢自己那張轉移 QR 是否已被 POS 掃描驗證
+// （posVerifiedAt/claimExpiresAt 由 POS 掃描時寫入，claim 5 分鐘）：
+// 客人端據此在店員掃描後才顯示「開始轉移」按鈕，未掃描前不顯示，
+// 避免客人先知道按鈕用途。token 必須屬於呼叫者本人，否則一律回未掃描。
 
 const LINE_VERIFY_URL = 'https://api.line.me/oauth2/v2.1/verify';
 
@@ -41,6 +45,12 @@ function nonNegativeInt(value: unknown): number {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
 }
 
+function timeMs(value: unknown): number {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return n < 1e12 ? n * 1000 : n;
+}
+
 export async function POST(request: Request) {
   try {
     const body = await request.json().catch(() => ({}));
@@ -55,16 +65,40 @@ export async function POST(request: Request) {
       ? (await getLineMember(accessToken)).userId
       : await userIdFromIdToken(idToken);
     const memberKey = `line_${userId.replace(/[^A-Za-z0-9_-]/g, '')}`;
-    const [transferSnap, balanceSnap] = await Promise.all([
+    const transferToken = typeof body?.transferToken === 'string' ? body.transferToken.trim() : '';
+    const validToken = /^[A-Za-z0-9_-]{43}$/.test(transferToken) ? transferToken : '';
+    const [transferSnap, balanceSnap, qrSnap] = await Promise.all([
       adminDatabaseRef(`memberPoints/${memberKey}/legacyCardTransfer`).get(),
       adminDatabaseRef(`memberPoints/${memberKey}/balance`).get(),
+      validToken
+        ? adminDatabaseRef(`pos/transferQr/${validToken}`).get()
+        : Promise.resolve(null),
     ]);
+    // QR 掃描狀態：只認屬於本人、已被 POS 掃描驗證且 claim 未過期、未消耗者。
+    const qr = qrSnap?.val() as {
+      lineUserId?: unknown; memberKey?: unknown; used?: unknown; usedAt?: unknown;
+      posVerifiedAt?: unknown; claimExpiresAt?: unknown;
+    } | null;
+    const qrOwned = Boolean(qr && (qr.lineUserId === userId || qr.memberKey === memberKey));
+    const claimExpiresAt = qrOwned ? timeMs(qr?.claimExpiresAt) : 0;
+    const qrUsed = qrOwned && (qr?.used === true || qr?.used === 'true' || timeMs(qr?.usedAt) > 0);
+    const qrScanned = Boolean(qrOwned && !qrUsed && timeMs(qr?.posVerifiedAt) > 0
+      && claimExpiresAt > Date.now());
+    const qrStatus = validToken
+      ? {
+          qrScanned,
+          qrUsed,
+          qrClaimExpired: Boolean(qrOwned && !qrUsed && timeMs(qr?.posVerifiedAt) > 0
+            && claimExpiresAt > 0 && claimExpiresAt <= Date.now()),
+          ...(qrScanned ? { qrClaimExpiresAt: claimExpiresAt } : {}),
+        }
+      : {};
     const balance = nonNegativeInt(balanceSnap.val());
     const transfer = transferSnap.val() as
       { stamps?: unknown; points?: unknown; transferredAt?: unknown } | null;
     if (!transfer || typeof transfer !== 'object') {
       return NextResponse.json(
-        { success: true, transferred: false, balance },
+        { success: true, transferred: false, balance, ...qrStatus },
         { headers: { 'Cache-Control': 'no-store' } },
       );
     }
@@ -80,6 +114,7 @@ export async function POST(request: Request) {
         points: nonNegativeInt(transfer.points),
         ...(transferredAt !== undefined ? { transferredAt } : {}),
         balance,
+        ...qrStatus,
       },
       { headers: { 'Cache-Control': 'no-store' } },
     );
