@@ -26,6 +26,10 @@ const firebaseConfig = {
 };
 
 const LIFF_ID = '2011536222-v4OvTSup';
+// 舊集點卡轉移時開啟集點卡給店員即時核對章數（防截圖/假卡）。
+// 預設綁店主提供的 OMG 官方集點卡分享連結，直達集點卡；
+// 日後換卡可用 NEXT_PUBLIC_LINE_REWARD_CARD_URL 覆寫（需重新部署才生效）。
+const LINE_REWARD_CARD_URL = process.env.NEXT_PUBLIC_LINE_REWARD_CARD_URL?.trim() || 'https://liff.line.me/1654883656-XqwKRkd4/accounts/585fychj/shopcards/01KT5ZGNS67H7NTGAAG22XV9C4?utm_source=LINE&utm_medium=shopcard&utm_campaign=url_share';
 // 已註冊 LINE Login Callback URL 的網域：外部瀏覽器也可自動登入。
 // 其他 Preview 網域未註冊，自動登入會被 LINE 回 400，維持訪客瀏覽＋手動按鈕。
 const AUTO_LOGIN_ORIGINS = new Set([
@@ -78,7 +82,7 @@ const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = 
 // 並存 sessionStorage，登入回來（redirectUri 不能帶參數，否則與 Callback URL
 // 不符被 LINE 擋）再還原到小卡指定的分頁，還原後清除避免之後開首頁又跳舊分頁。
 const ENTRY_KEY = 'omg-liff-v2-entry';
-const BUILD_MARKER = 'Preview 2026-12-15 LINE取消自動申請・未可取餐前可申請';
+const BUILD_MARKER = 'Preview 2026-12-16 舊卡轉移・開始轉移直達集點卡';
 function entryParams(): { params: URLSearchParams; fromUrl: boolean } {
   const params = new URLSearchParams();
   if (typeof window === 'undefined') return { params, fromUrl: false };
@@ -540,6 +544,18 @@ export default function LiffV2() {
     } finally { setTransferQrBusy(false); }
   };
 
+  // 開啟集點卡給店員即時核對：LINE 內用 LIFF 內建瀏覽器開啟（可關閉回到本頁），
+  // 外部瀏覽器則另開分頁。截圖不算，須即時開啟真卡。
+  const openRewardCard = () => {
+    try {
+      if (liff.isInClient() && typeof liff.openWindow === 'function') {
+        liff.openWindow({ url: LINE_REWARD_CARD_URL, external: false });
+        return;
+      }
+    } catch { /* 改用一般開啟方式 */ }
+    window.open(LINE_REWARD_CARD_URL, '_blank', 'noopener,noreferrer');
+  };
+
   const redeem = async (rewardType: string, title: string) => {
     if (busy) return;
     setBusy(true);
@@ -789,6 +805,8 @@ export default function LiffV2() {
                       {transferQrBusy ? '產生中…' : '產生轉移驗證碼'}</button>
                   </>
                 )}
+                <p className="muted">店員掃描後，按下方按鈕即時開啟集點卡給店員核對章數，截圖不算。</p>
+                <button className="btn big" onClick={openRewardCard}>開始轉移</button>
               </>
             ) : (
               <p className="muted">轉移狀態查詢中…</p>
