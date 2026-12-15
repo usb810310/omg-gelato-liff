@@ -1,11 +1,11 @@
 'use client';
 
-// OMG LIFF v2：五分頁導航（首頁/點數兌換/付款碼/服務/會員中心），接現有後端 API。
+// OMG LIFF v2：五分頁導航（首頁/點數兌換/會員碼/服務/會員中心），接現有後端 API。
 // 視覺：店主上傳規範 token（ink #1f2925／forest #173f35／terracotta #d96f3d／paper #f6f5f0／mist #e8ebe5、soft shadow、Inter+Noto Sans TC、mobile-first、safe-area、分類水平導覽、Bottom Sheet、購物車固定底部 CTA、tap target ≥44px、focus ring terracotta）；功能與真資料不變。
 // 資料來源：RTDB todayFlavors/businessHours/announcements（公開讀）＋ /api/*（LINE token 驗證）。
 // 取餐時間還原舊版設定：今天/明天、30 分鐘時段、營業時間連動、立即取餐。
 // LINE Pay：/api/linepay/status 啟用時顯示線上付款選項，付款成功後端自動入點。
-// 小卡深連結：?tab=service&orderNo=...（查看訂單）、?tab=payment（點數核銷付款碼）。
+// 小卡深連結：?tab=service&orderNo=...（查看訂單）、?tab=qr（會員碼；舊 ?tab=payment 亦相容）。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import liff from '@line/liff';
@@ -69,7 +69,7 @@ const STATUS_LABEL: Record<string, string> = {
 const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = {
   home: { kicker: 'OMG! ON MY GELATO', title: '今天想吃什麼口味？', desc: '今日口味每日新鮮上架，線上點餐到店取餐。' },
   points: { kicker: 'POINTS', title: '點數兌換', desc: '' },
-  qr: { kicker: 'PAYMENT CODE', title: '付款碼', desc: '結帳時出示給店員掃描，快速集點。' },
+  qr: { kicker: 'MEMBER CODE', title: '會員碼', desc: '出示給店員掃碼，同一碼可用於集點、兌換券核銷與取餐。' },
   service: { kicker: 'SERVICE', title: '服務', desc: '訂單狀態、與店家對話、許願池與門市資訊。' },
   member: { kicker: 'MEMBER CENTER', title: '會員中心', desc: '你的點數與兌換券。' },
 };
@@ -82,7 +82,7 @@ const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = 
 // 並存 sessionStorage，登入回來（redirectUri 不能帶參數，否則與 Callback URL
 // 不符被 LINE 擋）再還原到小卡指定的分頁，還原後清除避免之後開首頁又跳舊分頁。
 const ENTRY_KEY = 'omg-liff-v2-entry';
-const BUILD_MARKER = 'Preview 2026-12-16 已轉移卡可移除・點數卡轉移Get浮水印';
+const BUILD_MARKER = 'Preview 2026-12-16 會員碼・移除重複按鈕與文字碼';
 // 已轉移卡片移除狀態：綁 LINE userId 存 localStorage，換帳號不會誤隱藏；只隱藏已轉移卡，未轉移入口不受影響。
 const legacyCardDismissedKey = (userId: string) => `omg-liff-v2-legacy-card-dismissed:${userId}`;
 function entryParams(): { params: URLSearchParams; fromUrl: boolean } {
@@ -104,7 +104,7 @@ function entryParams(): { params: URLSearchParams; fromUrl: boolean } {
 }
 function tabFromParam(value: string | null): Tab | null {
   if (value === 'home' || value === 'points' || value === 'service' || value === 'member') return value;
-  if (value === 'qr' || value === 'payment' || value === 'payment-code' || value === 'paycode') return 'qr';
+  if (value === 'qr' || value === 'member-code' || value === 'membercode' || value === 'payment' || value === 'payment-code' || value === 'paycode') return 'qr';
   if (value === 'orders' || value === 'order') return 'service';
   if (value === 'redeem' || value === 'rewards') return 'points';
   return null;
@@ -212,7 +212,7 @@ export default function LiffV2() {
   const [legacyCardError, setLegacyCardError] = useState(false);
   const [legacyCardDismissed, setLegacyCardDismissed] = useState(false);
   const [confirmRemoveLegacyCard, setConfirmRemoveLegacyCard] = useState(false);
-  const [transferQr, setTransferQr] = useState<{ dataUrl: string; content: string; token: string; expiresAt: number } | null>(null);
+  const [transferQr, setTransferQr] = useState<{ dataUrl: string; token: string; expiresAt: number } | null>(null);
   // 店員掃描驗證後才顯示「開始轉移」：未掃描前客人看不到按鈕與用途說明（店主定案，防破解）。
   const [transferScanned, setTransferScanned] = useState<{ claimExpiresAt: number } | null>(null);
   const [transferClaimExpired, setTransferClaimExpired] = useState(false);
@@ -382,7 +382,7 @@ export default function LiffV2() {
             liff.login({ redirectUri: `${window.location.origin}/liff-v2` });
             return;
           }
-          if (!cancelled) { setNeedsLogin(true); setStatus('尚未登入 LINE，可先瀏覽今日口味與點餐；點數、付款碼需登入。'); }
+          if (!cancelled) { setNeedsLogin(true); setStatus('尚未登入 LINE，可先瀏覽今日口味與點餐；點數、會員碼需登入。'); }
           return;
         }
         sessionStorage.removeItem('omg-liff-auto-login-at');
@@ -425,18 +425,18 @@ export default function LiffV2() {
     return () => { window.clearInterval(t); document.removeEventListener('visibilitychange', onVisible); };
   }, [tab, profile, refreshMember]);
 
-  // 付款碼：90 秒短效 token，60 秒自動刷新
+  // 會員碼：90 秒短效 token，60 秒自動刷新
   const loadQr = useCallback(async () => {
     if (!tokenRef.current) return;
     try {
       const r = await postJson('/api/member/qr', { accessToken: tokenRef.current, mode: 'member' });
       const dataUrl = await QRCode.toDataURL(r.token, { errorCorrectionLevel: 'M', margin: 2, width: 280, color: { dark: '#181512', light: '#ffffff' } });
       setQr({ dataUrl, expiresAt: Number(r.expiresAt || Date.now() + 90_000) });
-    } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '付款碼暫時無法產生，請稍後再試')); }
+    } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '會員碼暫時無法產生，請稍後再試')); }
   }, []);
   useEffect(() => {
     if (tab !== 'qr') return;
-    // 開啟付款碼分頁即自動產生；登入完成（profile 就緒）後也會補產生，不用再按一次
+    // 開啟會員碼分頁即自動產生；登入完成（profile 就緒）後也會補產生，不用再按一次
     void loadQr();
     const t = window.setInterval(() => void loadQr(), 60_000);
     return () => window.clearInterval(t);
@@ -542,7 +542,7 @@ export default function LiffV2() {
   };
 
   // 舊集點卡轉移驗證 QR：90 秒短效、一次性，店員掃描驗證同一 LINE 帳號且未轉移才補點。
-  // QR 內容為後端回傳的 qrContent（OMG-TRANSFER:{token}），沿用付款碼的 qrcode 產生方式。
+  // QR 內容為後端回傳的 qrContent（OMG-TRANSFER:{token}），沿用會員碼的 qrcode 產生方式。
   const showTransferQr = async () => {
     if (transferQrBusy || !tokenRef.current) return;
     setTransferQrBusy(true);
@@ -552,7 +552,7 @@ export default function LiffV2() {
       const dataUrl = await QRCode.toDataURL(content, { errorCorrectionLevel: 'M', margin: 2, width: 280, color: { dark: '#181512', light: '#ffffff' } });
       setTransferScanned(null);
       setTransferClaimExpired(false);
-      setTransferQr({ dataUrl, content, token: String(r.token || ''), expiresAt: Number(r.expiresAt || Date.now() + 90_000) });
+      setTransferQr({ dataUrl, token: String(r.token || ''), expiresAt: Number(r.expiresAt || Date.now() + 90_000) });
     } catch (e) {
       setTransferQr(null);
       showToast(friendlyError(e instanceof Error ? e.message : '', '轉移驗證碼產生失敗，請稍後再試'));
@@ -837,20 +837,6 @@ export default function LiffV2() {
                   <div className="center">
                     <img src={transferQr.dataUrl} alt="舊集點卡轉移驗證碼" width={220} height={220} />
                     <p className="muted">請店員掃描驗證・{Math.max(0, Math.ceil((transferQr.expiresAt - now) / 1000))} 秒後失效</p>
-                    <p className="muted">同一台手機無法掃碼時，複製下方文字碼，貼到 POS 手動輸入：</p>
-                    <input className="input" readOnly value={transferQr.content} aria-label="轉移驗證文字碼"
-                      style={{ fontSize: 12, textAlign: 'center' }}
-                      onFocus={(e) => e.currentTarget.select()} />
-                    <button className="btn" style={{ marginTop: 8 }} onClick={() => {
-                      const text = transferQr.content;
-                      if (navigator.clipboard?.writeText) {
-                        void navigator.clipboard.writeText(text)
-                          .then(() => showToast('文字碼已複製'))
-                          .catch(() => showToast('複製失敗，請長按上方文字碼手動複製'));
-                      } else {
-                        showToast('請長按上方文字碼手動複製');
-                      }
-                    }}>複製文字碼</button>
                     <button className="btn" disabled={transferQrBusy} onClick={() => void showTransferQr()}>
                       {transferQrBusy ? '產生中…' : '重新產生驗證碼'}</button>
                   </div>
@@ -878,7 +864,6 @@ export default function LiffV2() {
             </article>
           ))}
           </div>
-          <button className="btn primary big" onClick={() => setTab('qr')}>出示付款碼核銷集點</button>
           {vouchers.length > 0 && <><h2>我的兌換券</h2>{vouchers.map(([id, v]) => (
             <article key={id} className="card">
               <p className="row"><strong>{v.title}</strong><span className="muted">到店出示核銷</span></p>
@@ -904,12 +889,12 @@ export default function LiffV2() {
       {tab === 'qr' && (
         <section className="center">
           <article className="card center qrCard">
-            {qr ? <img src={qr.dataUrl} alt="會員付款碼" width={240} height={240} /> : <p className="muted">{profile ? '付款碼產生中…' : '登入 LINE 後自動產生付款碼'}</p>}
+            {qr ? <img src={qr.dataUrl} alt="會員碼" width={240} height={240} /> : <p className="muted">{profile ? '會員碼產生中…' : '登入 LINE 後自動產生會員碼'}</p>}
             <p className="muted">{profile?.memberNo ? `會員編號 ${profile.memberNo}・` : ''}{qrLeft} 秒後自動刷新</p>
             <p><strong>{balance} 點</strong></p>
             <button className="btn" onClick={() => void loadQr()}>立即刷新</button>
           </article>
-          <p className="muted">結帳時出示給店員掃描核銷集點；兌換券核銷請到「點數兌換」出示兌換券核銷碼</p>
+          <p className="muted">出示給店員掃碼，同一碼可用於集點、兌換券核銷與取餐。</p>
         </section>
       )}
 
@@ -1059,7 +1044,7 @@ export default function LiffV2() {
 
       <div style={{ textAlign: 'center', color: 'rgba(31,41,37,.45)', fontSize: 11, marginTop: 28 }}>{BUILD_MARKER} · LIFF SDK {typeof liff.getVersion === 'function' ? liff.getVersion() : '2.32.1'}</div>
       {!picking && <nav className="nav">
-        {([['home', '首頁'], ['points', '點數兌換'], ['qr', '付款碼'], ['service', '服務'], ['member', '會員中心']] as [Tab, string][]).map(([key, label]) => (
+        {([['home', '首頁'], ['points', '點數兌換'], ['qr', '會員碼'], ['service', '服務'], ['member', '會員中心']] as [Tab, string][]).map(([key, label]) => (
           <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
             <NavIcon tab={key} active={tab === key} /><span className="navLabel">{label}</span>
           </button>

@@ -82,7 +82,7 @@ export function buildOrderCard(order: OrderCardInput) {
       footer: {
         type: 'box', layout: 'horizontal', paddingAll: '12px', spacing: 'sm', contents: [
           { type: 'button', style: 'primary', height: 'md', color: '#0071E3', flex: 1, action: { type: 'uri', label: '查看訂單', uri: liffTabUrl('service', order.orderNo ? String(order.orderNo) : undefined) } },
-          { type: 'button', style: 'secondary', height: 'md', flex: 1, action: { type: 'uri', label: '點數核銷', uri: liffTabUrl('qr') } },
+          { type: 'button', style: 'secondary', height: 'md', flex: 1, action: { type: 'uri', label: '會員碼', uri: liffTabUrl('qr') } },
         ],
       },
     },
