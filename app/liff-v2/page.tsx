@@ -74,7 +74,7 @@ const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = 
 // 並存 sessionStorage，登入回來（redirectUri 不能帶參數，否則與 Callback URL
 // 不符被 LINE 擋）再還原到小卡指定的分頁，還原後清除避免之後開首頁又跳舊分頁。
 const ENTRY_KEY = 'omg-liff-v2-entry';
-const BUILD_MARKER = 'Preview 2026-12-15 LIFF 新風格';
+const BUILD_MARKER = 'Preview 2026-12-15 商品橫向排版';
 function entryParams(): { params: URLSearchParams; fromUrl: boolean } {
   const params = new URLSearchParams();
   if (typeof window === 'undefined') return { params, fromUrl: false };
@@ -623,14 +623,18 @@ export default function LiffV2() {
             <span key={f.id} className={`chip ${f.soldOut ? 'soldout' : ''}`}>{f.name}{f.soldOut ? '・售完' : ''}</span>
           )) : <p className="muted">今日口味尚未上架</p>}</div>
           <div className="sectionRow" id="omg-order"><h2>線上點餐</h2><span className="sectionNote">{linePayEnabled ? '現場付款 / LINE Pay' : '現場付款'}</span></div>
-          <div className="grid2">
+          <div className="productList">
           {PRODUCTS.map((p) => (
-            <article key={p.name} className="card product">
-              <span className="iconTile" aria-hidden="true">{p.flavorCount === 1 ? '🍨' : p.flavorCount === 2 ? '🍦' : '🎁'}</span>
-              <strong className="productName">{p.name}</strong>
-              <p className="muted productDesc">{p.desc}・<strong className="grams">{p.grams}g ±</strong>{p.note ? `・${p.note}` : ''}{p.points > 0 ? `・回饋 ${p.points} 點` : ''}</p>
-              <span className="price">${p.price}</span>
-              <button className="btn primary cardBtn" disabled={submitting} onClick={() => { setPicking(p); setPicked([]); }}>選口味</button>
+            <article key={p.name} className="card productRow">
+              <span className="iconTile productTile" aria-hidden="true">{p.flavorCount === 1 ? '🍨' : p.flavorCount === 2 ? '🍦' : '🎁'}</span>
+              <div className="productBody">
+                <strong className="productName">{p.name}</strong>
+                <p className="muted productDesc">{p.desc}・<strong className="grams">{p.grams}g ±</strong>{p.note ? `・${p.note}` : ''}{p.points > 0 ? `・回饋 ${p.points} 點` : ''}</p>
+                <div className="productFooter">
+                  <span className="price">${p.price}</span>
+                  <button className="btn primary productBtn" disabled={submitting} onClick={() => { setPicking(p); setPicked([]); }}>選口味</button>
+                </div>
+              </div>
             </article>
           ))}
           </div>
@@ -930,6 +934,15 @@ html,body{background:#f6f5f0}
 .row>*{min-width:0}
 .muted{color:rgba(31,41,37,.55);font-size:14px;line-height:1.55}
 .product{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.productList{display:flex;flex-direction:column;gap:12px}
+.productRow{display:flex;flex-direction:row;align-items:stretch;gap:16px;margin:0;padding:16px}
+.productTile{width:88px;height:88px;flex:none;align-self:center;font-size:42px;margin:0;border-radius:16px}
+.productBody{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px}
+.productBody .productName{font-size:18px}
+.productBody .productDesc{line-height:1.6;overflow-wrap:anywhere}
+.productFooter{margin-top:auto;padding-top:10px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.productFooter .price{margin-top:0}
+.productBtn{flex:none;min-width:104px;min-height:44px;padding:11px 20px;font-size:15px}
 .iconTile{width:52px;height:52px;border-radius:12px;background:var(--mist);display:grid;place-items:center;font-size:27px;margin-bottom:6px}
 .productName{font-size:17px;line-height:1.35;color:var(--ink)}
 .productDesc{margin:0}
@@ -1021,5 +1034,5 @@ button.chip{cursor:pointer}
 .payOption span{color:rgba(31,41,37,.55);font-size:13px;line-height:1.4}
 .payOption.sel{border-color:var(--terracotta);outline:2px solid var(--terracotta);background:rgba(217,111,61,.05)}
 .payOption:disabled{opacity:.5}
-@media (max-width:380px){.nav button{font-size:12px}.liffv2 h1{font-size:25px}.balance{font-size:60px}.grid2{gap:10px}.productName{font-size:16px}.slotGrid{grid-template-columns:repeat(3,1fr)}}
+@media (max-width:380px){.nav button{font-size:12px}.liffv2 h1{font-size:25px}.balance{font-size:60px}.grid2{gap:10px}.productName{font-size:16px}.productRow{gap:12px;padding:14px}.productTile{width:72px;height:72px;font-size:36px}.productBtn{min-width:92px;padding:11px 14px}.slotGrid{grid-template-columns:repeat(3,1fr)}}
 `;
