@@ -74,7 +74,7 @@ const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = 
 // 並存 sessionStorage，登入回來（redirectUri 不能帶參數，否則與 Callback URL
 // 不符被 LINE 擋）再還原到小卡指定的分頁，還原後清除避免之後開首頁又跳舊分頁。
 const ENTRY_KEY = 'omg-liff-v2-entry';
-const BUILD_MARKER = 'Preview 2026-12-15 商品橫向排版';
+const BUILD_MARKER = 'Preview 2026-12-15 訂單進度即時更新';
 function entryParams(): { params: URLSearchParams; fromUrl: boolean } {
   const params = new URLSearchParams();
   if (typeof window === 'undefined') return { params, fromUrl: false };
@@ -373,9 +373,23 @@ export default function LiffV2() {
     return () => { cancelled = true; };
   }, [refreshMember]);
 
-  // 進點數兌換分頁時重查（店員剛在門市完成舊卡轉移，客人切分頁就能看到）。
+  // 進點數兌換／服務分頁時重查（舊卡轉移、訂單進度切分頁就能看到最新狀態）。
   useEffect(() => {
-    if (tab === 'points' && profile) void refreshMember();
+    if ((tab === 'points' || tab === 'service') && profile) void refreshMember();
+  }, [tab, profile, refreshMember]);
+
+  // 服務頁停留時即時更新訂單進度：POS 按接單／可取餐後，客人不用重整就看得到。
+  // 每 5 秒重查一次（頁面隱藏時跳過），回到前景立刻重查。
+  useEffect(() => {
+    if (tab !== 'service' || !profile) return;
+    const t = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshMember();
+    }, 5000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void refreshMember();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { window.clearInterval(t); document.removeEventListener('visibilitychange', onVisible); };
   }, [tab, profile, refreshMember]);
 
   // 付款碼：90 秒短效 token，60 秒自動刷新
