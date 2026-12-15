@@ -10,8 +10,8 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-// LIFF 內建聊天窗口（服務頁）：客人傳訊息給店家，傳「取消訂單」時建立
-// 取消申請等店家在 POS 同意，不直接取消、不發 LINE Push、不扣推播額度。
+// LIFF 內建聊天窗口（服務頁）：客人傳訊息給店家。取消申請只接受指定訂單卡
+// 帶 orderId/orderNo 送出，等店家在 POS 同意；聊天室打字不能觸發取消。
 // 身分一律以伺服器向 LINE 驗證的 accessToken 為準，不接受前端傳入 userId；
 // 客人只能讀寫自己的聊天與申請（pos/* 節點 RTDB rules 員工限定，前端不直連）。
 //   action:'list' → { messages, cancelRequests }
@@ -53,8 +53,8 @@ export async function POST(request: Request) {
     const orderNo = typeof body?.orderNo === 'string' || typeof body?.orderNo === 'number'
       ? String(body.orderNo).trim().slice(0, 64) || undefined : undefined;
 
-    // 取消意圖：傳「取消訂單」；或從訂單卡按「申請取消訂單」帶 orderId 傳含「取消」的訊息。
-    const isCancelIntent = text.includes('取消訂單') || (Boolean(orderId || orderNo) && text.includes('取消'));
+    // 取消申請只在指定訂單卡內：必須帶該筆 orderId/orderNo，聊天室打字不觸發。
+    const isCancelIntent = Boolean(orderId || orderNo) && text.includes('取消');
 
     if (!isCancelIntent) {
       await appendChatMessage({
@@ -64,7 +64,7 @@ export async function POST(request: Request) {
         text,
         source: 'liff-chat',
       });
-      const replyText = '訊息已送到店家，店家會在營業時間回覆，結果會顯示在這裡。\n要取消訂單請傳「取消訂單」，我會幫你送出申請等店家確認。';
+      const replyText = '訊息已送到店家，店家會在營業時間回覆，結果會顯示在這裡。';
       await appendChatMessage({
         userId: member.userId,
         displayName: member.displayName,
@@ -89,31 +89,6 @@ export async function POST(request: Request) {
       source: 'liff-chat',
       orderId,
       orderNo,
-    });
-    const orderFields = result.order
-      ? {
-          orderId: result.order.key,
-          orderNo: String(result.order.orderNo ?? ''),
-          pickupNo: String(result.order.pickupNo || result.order.orderNo || ''),
-        }
-      : {};
-    await appendChatMessage({
-      userId: member.userId,
-      displayName: member.displayName,
-      sender: 'customer',
-      text,
-      source: 'liff-chat',
-      ...orderFields,
-      ...(result.request ? { cancelRequestId: result.request.id } : {}),
-    });
-    await appendChatMessage({
-      userId: member.userId,
-      displayName: member.displayName,
-      sender: 'system',
-      text: result.replyText,
-      source: 'liff-chat',
-      ...orderFields,
-      ...(result.request ? { cancelRequestId: result.request.id } : {}),
     });
     const [messages, cancelRequests] = await Promise.all([
       listChatMessages(member.userId),

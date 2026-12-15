@@ -2,7 +2,7 @@ import { adminDatabaseRef } from '@/lib/firebase-admin';
 import { getPaymentDisplayStatus, isOrderCancelled, isOrderTerminal } from '@/lib/order-status';
 
 // 客人取消訂單申請（店主 2026-12-15 定案）：客人不能直接取消，必須透過
-// LIFF 內聊天窗口傳「取消訂單」，系統建立申請、店家在 POS 同意後才取消。
+// LIFF 指定訂單卡內申請，系統建立申請、店家在 POS 同意後才取消。
 // 全程 LIFF 內／Reply API，不發 LINE Push、不扣推播額度。
 //
 // RTDB 節點（POS 端對接格式）：
@@ -35,9 +35,6 @@ export type CancelOrderRecord = {
   key: string;
   orderNo?: string | number;
   pickupNo?: string | number;
-  pickupCode?: string | number;
-  pickupNumber?: string | number;
-  displayNo?: string | number;
   userId?: string | null;
   status?: string;
   payment?: string;
@@ -190,16 +187,8 @@ export type CancelRequestResult = {
   order: CancelOrderRecord | null;
 };
 
-export function pickupNoOf(order: CancelOrderRecord) {
-  // 舊訂單取餐號可能只寫在 pickupCode/pickupNumber/displayNo（POS 同一組容錯），
-  // 不能拿 orderNo 冒充取餐號顯示（2026-12-15 店主實測搜不到該號）。
-  const value = order.pickupNo || order.pickupCode || order.pickupNumber || order.displayNo;
-  return value ? String(value) : '';
-}
-
 function pickupLabel(order: CancelOrderRecord) {
-  const pickupNo = pickupNoOf(order);
-  return pickupNo ? `取餐號 ${pickupNo}` : `訂單編號 ${order.orderNo}`;
+  return `取餐號 ${order.pickupNo || order.orderNo}`;
 }
 
 // 建立取消申請（不直接取消訂單）。orderId 有給就綁該筆（仍驗本人），
@@ -229,12 +218,28 @@ export async function createCancelRequest(input: {
   } else {
     target = orders.find(isCancellableUnpaid) || null;
     if (!target) {
-      // 只找未完成且可申請取消的訂單；沒有就直接回找不到。
-      // 不要再抓最近一筆舊訂單解釋付款/接單狀態，客人目前沒下單時
-      // 會誤顯示上一張訂單的情況（2026-12-15 店主實測）。
+      const active = orders.find((order) => !isOrderTerminal(order) && String(order.status || '').trim() !== 'completed');
+      if (active && getPaymentDisplayStatus(active) === '已付款') {
+        return {
+          outcome: 'paid', request: null, order: active,
+          replyText: `你最近一筆訂單（${pickupLabel(active)}）已經付款，無法在這裡取消。\n需要取消請聯絡店家協助退款處理。`,
+        };
+      }
+      if (active && getPaymentDisplayStatus(active) === '付款處理中') {
+        return {
+          outcome: 'processing', request: null, order: active,
+          replyText: `你最近一筆訂單（${pickupLabel(active)}）付款處理中，暫時無法申請取消，請稍後再試或聯絡店家。`,
+        };
+      }
+      if (active) {
+        return {
+          outcome: 'accepted', request: null, order: active,
+          replyText: `你最近一筆訂單（${pickupLabel(active)}）店家已經接單製作中，無法在這裡申請取消。\n需要取消請直接聯絡店家。`,
+        };
+      }
       return {
         outcome: 'not_found', request: null, order: null,
-        replyText: '找不到可以申請取消的訂單。\n只有尚未付款、店家還沒接單的訂單可以申請取消；如果剛下單，請稍等幾秒再傳一次「取消訂單」。',
+        replyText: '找不到可以申請取消的訂單。\n只有尚未付款、店家還沒接單的訂單可以申請取消；如果剛下單，請稍等幾秒再從該訂單卡申請。',
       };
     }
   }
@@ -325,7 +330,7 @@ export async function createCancelRequest(input: {
     id: requestId,
     orderId: target.key,
     orderNo: String(target.orderNo ?? ''),
-    pickupNo: pickupNoOf(target),
+    pickupNo: String(target.pickupNo || target.orderNo || ''),
     memberKey: memberKeyFor(input.userId),
     lineUserId: input.userId,
     displayName: input.displayName || '',

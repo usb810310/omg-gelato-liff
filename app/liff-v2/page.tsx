@@ -42,7 +42,7 @@ const PRODUCTS = [
 type Tab = 'home' | 'points' | 'qr' | 'service' | 'member';
 type Flavor = { id: string; name: string; soldOut: boolean; sortOrder: number };
 type CartItem = { name: string; price: number; qty: number; flavors: string[]; points: number };
-type Order = Record<string, unknown> & { id?: string; orderNo?: string; pickupNo?: string; pickupCode?: string; pickupNumber?: string; displayNo?: string; status?: string; total?: number; payment?: string; paymentStatus?: string; paymentMethod?: string; pickupDate?: string; pickupTime?: string; items?: Array<{ name?: string; qty?: number; flavorDisplay?: string }> };
+type Order = Record<string, unknown> & { id?: string; orderNo?: string; pickupNo?: string; status?: string; total?: number; payment?: string; paymentStatus?: string; paymentMethod?: string; pickupDate?: string; pickupTime?: string; items?: Array<{ name?: string; qty?: number; flavorDisplay?: string }> };
 type Points = { balance?: number; entries?: Record<string, { delta?: number; type?: string; sourceLabel?: string; createdAt?: number; orderNo?: string }>; rewardVouchers?: Record<string, { id?: string; title?: string; pointsCost?: number; status?: string; issuedAt?: number }> };
 // 舊官方集點卡轉移狀態（唯讀）：由 POS 店員核對章數後寫入，客人不能自己領點。
 type LegacyCardTransfer = { transferred: boolean; stamps?: number; points?: number; transferredAt?: number | string; balance?: number };
@@ -78,7 +78,7 @@ const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = 
 // 並存 sessionStorage，登入回來（redirectUri 不能帶參數，否則與 Callback URL
 // 不符被 LINE 擋）再還原到小卡指定的分頁，還原後清除避免之後開首頁又跳舊分頁。
 const ENTRY_KEY = 'omg-liff-v2-entry';
-const BUILD_MARKER = 'Preview 2026-12-15 取消申請只找未完成訂單';
+const BUILD_MARKER = 'Preview 2026-12-15 取消申請只在訂單內';
 function entryParams(): { params: URLSearchParams; fromUrl: boolean } {
   const params = new URLSearchParams();
   if (typeof window === 'undefined') return { params, fromUrl: false };
@@ -551,7 +551,7 @@ export default function LiffV2() {
     finally { setBusy(false); }
   };
 
-  // 取消訂單改走 LIFF 聊天窗口：送出申請等店家同意，不直接取消。
+  // 取消申請只在指定訂單卡內送出，等店家同意，不直接取消；聊天室不顯示取消入口。
   const sendChat = async (text: string, order?: Order) => {
     const trimmed = text.trim();
     if (!trimmed || chatBusy || !tokenRef.current) return;
@@ -574,8 +574,7 @@ export default function LiffV2() {
     finally { setChatBusy(false); }
   };
   const requestCancelOrder = (order: Order) => {
-    document.getElementById('store-chat')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    void sendChat(`取消訂單（${order.pickupNo || order.pickupCode || order.pickupNumber || order.displayNo ? `取餐號 ${order.pickupNo || order.pickupCode || order.pickupNumber || order.displayNo}` : `訂單編號 ${order.orderNo}`}）`, order);
+    void sendChat(`申請取消這筆訂單（取餐號 ${order.pickupNo || order.orderNo}）`, order);
   };
 
   const submitWish = async () => {
@@ -857,7 +856,7 @@ export default function LiffV2() {
               && (o.paymentMethod === 'ONSITE_LINEPAY' || o.payment === 'LINE Pay' || o.payment === '付款處理中' || o.payment === '付款失敗');
             return (
             <article key={String(o.id || o.orderNo)} id={`order-${o.orderNo}`} className={`card ${isHighlighted ? 'highlight' : ''}`}>
-              <p className="row"><strong>{o.pickupNo || o.pickupCode || o.pickupNumber || o.displayNo ? `取餐號 ${o.pickupNo || o.pickupCode || o.pickupNumber || o.displayNo}` : `訂單編號 ${o.orderNo}`}</strong><span className="chip">{STATUS_LABEL[String(o.status || '')] || o.status}</span></p>
+              <p className="row"><strong>取餐號 {o.pickupNo || o.orderNo}</strong><span className="chip">{STATUS_LABEL[String(o.status || '')] || o.status}</span></p>
               <p className="muted">訂單編號 {o.orderNo}{o.pickupTime ? `・${o.pickupTime === 'immediate' ? '立即取餐' : `${o.pickupDate || ''} ${o.pickupTime}`} 取餐` : ''}</p>
               {(o.items || []).map((i, idx) => <p key={idx} className="muted">{i.name}（{i.flavorDisplay}）×{i.qty}</p>)}
               <p className="row"><span className="muted">{paid ? '已付款' : o.paymentMethod === 'ONSITE_LINEPAY' || o.payment === 'LINE Pay' ? 'LINE Pay 待付款' : '現場付款'}</span><strong>${o.total}</strong></p>
@@ -871,32 +870,25 @@ export default function LiffV2() {
               })()}
               {['waiting_accept', 'pending'].includes(String(o.status))
                 && !cancelRequests.some((r) => r.status === 'pending' && (String(r.orderNo) === String(o.orderNo) || (o.id && r.orderId === o.id))) && (
-                <button className="btn danger" disabled={chatBusy || !profile} onClick={() => requestCancelOrder(o)}>申請取消訂單</button>)}
+                <>
+                  <p className="muted">需要取消這筆訂單，可在這裡送出申請；店家確認同意後才會取消，結果顯示在這張訂單卡。</p>
+                  <button className="btn danger" disabled={chatBusy || !profile} onClick={() => requestCancelOrder(o)}>申請取消這筆訂單</button>
+                </>)}
             </article>
             );
           }) : <p className="muted">尚無訂單</p>}
           <h2>與店家對話</h2>
           <article className="card" id="store-chat">
-            <p className="muted">有問題直接在這裡傳訊息給店家。要取消訂單請傳「取消訂單」，系統會送出申請等店家確認，店家同意後才會取消。</p>
-            {cancelRequests.length > 0 && (
-              <div className="cancelReqList">
-                {cancelRequests.slice(0, 3).map((r) => (
-                  <p key={r.id} className="row"><span>取餐號 {r.pickupNo || r.orderNo} 取消申請</span><strong className={`reqStatus ${r.status}`}>{CANCEL_REQUEST_LABEL[r.status] || r.status}</strong></p>
-                ))}
-              </div>
-            )}
+            <p className="muted">有問題直接在這裡傳訊息給店家。</p>
             <div className="chatBox" ref={chatBoxRef}>
-              {chatMessages.length ? chatMessages.map((m) => (
+              {chatMessages.filter((m) => !m.cancelRequestId && !/取消訂單|申請取消|取消申請/.test(m.text || '')).length ? chatMessages.filter((m) => !m.cancelRequestId && !/取消訂單|申請取消|取消申請/.test(m.text || '')).map((m) => (
                 <div key={m.id} className={`chatRow ${m.sender === 'customer' ? 'mine' : 'theirs'}`}>
                   <div className={`chatBubble ${m.sender}`}>
                     {m.sender === 'store' && <span className="chatFrom">店家</span>}
                     {m.text}
                   </div>
                 </div>
-              )) : <p className="muted chatEmpty">{profile ? '還沒有訊息，傳「取消訂單」可以申請取消最近一筆未付款訂單。' : '登入 LINE 後可以傳訊息給店家。'}</p>}
-            </div>
-            <div className="chatQuick">
-              <button className="chip btnChip" disabled={chatBusy || !profile} onClick={() => void sendChat('取消訂單')}>取消訂單</button>
+              )) : <p className="muted chatEmpty">{profile ? '還沒有訊息。' : '登入 LINE 後可以傳訊息給店家。'}</p>}
             </div>
             <div className="chatInputRow">
               <input className="input chatInput" value={chatInput} maxLength={500}

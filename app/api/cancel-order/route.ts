@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { appendChatMessage, createCancelRequest } from '@/lib/cancel-requests';
+import { createCancelRequest } from '@/lib/cancel-requests';
 
 export const runtime = 'nodejs';
 
@@ -48,7 +48,7 @@ export async function POST(request: Request) {
 
     // 店主 2026-12-15 定案：客人不能直接取消。此端點（舊 LIFF／公開菜單頁
     // 仍會呼叫）改為建立取消申請等店家在 POS 同意，不直接取消、不發 Push，
-    // 避免舊入口繞過店家確認。新版 LIFF 改走 /api/member/chat 聊天窗口。
+    // 避免舊入口繞過店家確認。新版 LIFF 只在指定訂單卡內申請。
     const result = await createCancelRequest({
       userId: lineUser.userId,
       displayName: lineUser.displayName || '',
@@ -57,35 +57,6 @@ export async function POST(request: Request) {
       orderId: orderId || undefined,
       orderNo,
     });
-    try {
-      const orderFields = result.order
-        ? {
-            orderId: result.order.key,
-            orderNo: String(result.order.orderNo ?? ''),
-            pickupNo: String(result.order.pickupNo || result.order.orderNo || ''),
-          }
-        : {};
-      await appendChatMessage({
-        userId: lineUser.userId,
-        displayName: lineUser.displayName || '',
-        sender: 'customer',
-        text: '取消訂單',
-        source: 'cancel-order-api',
-        ...orderFields,
-        ...(result.request ? { cancelRequestId: result.request.id } : {}),
-      });
-      await appendChatMessage({
-        userId: lineUser.userId,
-        displayName: lineUser.displayName || '',
-        sender: 'system',
-        text: result.replyText,
-        source: 'cancel-order-api',
-        ...orderFields,
-        ...(result.request ? { cancelRequestId: result.request.id } : {}),
-      });
-    } catch (chatError) {
-      console.error('寫入聊天紀錄失敗:', chatError);
-    }
     const accepted = result.outcome === 'created' || result.outcome === 'duplicate';
     return NextResponse.json({
       success: accepted,
