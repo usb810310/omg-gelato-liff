@@ -218,25 +218,9 @@ export async function createCancelRequest(input: {
   } else {
     target = orders.find(isCancellableUnpaid) || null;
     if (!target) {
-      const active = orders.find((order) => !isOrderTerminal(order) && String(order.status || '').trim() !== 'completed');
-      if (active && getPaymentDisplayStatus(active) === '已付款') {
-        return {
-          outcome: 'paid', request: null, order: active,
-          replyText: `你最近一筆訂單（${pickupLabel(active)}）已經付款，無法在這裡取消。\n需要取消請聯絡店家協助退款處理。`,
-        };
-      }
-      if (active && getPaymentDisplayStatus(active) === '付款處理中') {
-        return {
-          outcome: 'processing', request: null, order: active,
-          replyText: `你最近一筆訂單（${pickupLabel(active)}）付款處理中，暫時無法申請取消，請稍後再試或聯絡店家。`,
-        };
-      }
-      if (active) {
-        return {
-          outcome: 'accepted', request: null, order: active,
-          replyText: `你最近一筆訂單（${pickupLabel(active)}）店家已經接單製作中，無法在這裡申請取消。\n需要取消請直接聯絡店家。`,
-        };
-      }
+      // 只找未完成且可申請取消的訂單；沒有就直接回找不到。
+      // 不要再抓最近一筆舊訂單解釋付款/接單狀態，客人目前沒下單時
+      // 會誤顯示上一張訂單的情況（2026-12-15 店主實測）。
       return {
         outcome: 'not_found', request: null, order: null,
         replyText: '找不到可以申請取消的訂單。\n只有尚未付款、店家還沒接單的訂單可以申請取消；如果剛下單，請稍等幾秒再傳一次「取消訂單」。',
