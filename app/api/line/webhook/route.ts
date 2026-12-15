@@ -2,12 +2,12 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { getShopStatus, type BusinessHours } from '@/lib/business-hours';
 import { firebaseGet } from '@/lib/firebase-server';
-import { adminDatabaseRef } from '@/lib/firebase-admin';
 import { getLiffV2Url } from '@/lib/linepay';
-import { reverseOrderPoints } from '@/lib/member-points';
-import { getPaymentDisplayStatus, isOrderCancelled, isOrderTerminal } from '@/lib/order-status';
+import { appendChatMessage, createCancelRequest } from '@/lib/cancel-requests';
 
-// LINE Messaging API webhook：關鍵字自動回覆＋客人關鍵字取消訂單。
+// LINE Messaging API webhook：關鍵字自動回覆＋客人關鍵字取消申請。
+// 店主 2026-12-15 定案：客人不能直接取消，傳「取消訂單」只建立取消申請，
+// 店家在 POS 同意後才取消；正式入口是 LIFF 內聊天窗口，這裡是同規則的備援。
 // 用 Reply API 回覆（不佔每月推播額度）；非關鍵字訊息不回覆，避免干擾客服對話。
 // 需要 env：LINE_CHANNEL_SECRET（Messaging API channel 的 Channel secret，驗簽用）、
 // LINE_CHANNEL_ACCESS_TOKEN（既有，Reply API 用）。
@@ -30,25 +30,6 @@ type TodayFlavor = {
   sortOrder?: number;
 };
 
-// 客人可自行取消的狀態：與 LIFF 服務頁「免費取消」/ cancelWaitingOrder 一致，
-// 店家接單（accepted 之後）就不能自助取消，要洽客服。
-const CANCELLABLE_STATUSES = new Set(['', 'waiting', 'pending', 'waiting_accept', '等待接單', '等待店家接單']);
-
-type OrderRecord = {
-  key: string;
-  orderNo?: string | number;
-  pickupNo?: string | number;
-  userId?: string | null;
-  status?: string;
-  payment?: string;
-  paymentStatus?: string;
-  total?: number | string;
-  items?: Array<{ name?: string; qty?: number; flavorDisplay?: string }>;
-  createdAt?: string | number;
-  time?: string | number;
-  cancelledBy?: string;
-  [key: string]: unknown;
-};
 
 function verifySignature(rawBody: string, signature: string | null, secret: string) {
   if (!signature) return false;
@@ -148,144 +129,50 @@ async function keywordReply(text: string): Promise<string | null> {
   return null;
 }
 
-// ---- 客人關鍵字取消訂單 ----
-// 只認「取消訂單」（不認單獨「取消」，避免誤觸）；先列出最近一筆可取消的
-// 未付款待接單訂單讓客人確認，點「確認取消」postback 後伺服器再重驗本人、
-// 未付款、狀態，原子更新為 cancelled。已付款不自助取消（要先退款，洽店家）。
+// ---- 客人關鍵字取消申請 ----
+// 只認「取消訂單」（不認單獨「取消」，避免誤觸）；建立取消申請等店家在 POS
+// 同意，不直接取消（舊版直接取消已停用，避免繞過店家同意）。可申請範圍、
+// 防重複、已付款擋下等規則與 LIFF 聊天共用 lib/cancel-requests。
+// Reply API 回覆不扣推播額度；申請與訊息同步寫入 pos/cancelRequests、
+// pos/chatMessages，POS 端與 LIFF 服務頁都看得到。
 
-function orderTime(order: OrderRecord) {
-  const raw = order.createdAt ?? order.time;
-  const parsed = typeof raw === 'number' ? raw : Date.parse(String(raw || ''));
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
-function isCancellableUnpaid(order: OrderRecord) {
-  const status = String(order.status || '').trim();
-  if (isOrderTerminal(order) || !CANCELLABLE_STATUSES.has(status)) return false;
-  const payment = getPaymentDisplayStatus(order);
-  return payment !== '已付款' && payment !== '付款處理中';
-}
-
-async function findOwnOrders(userId: string): Promise<OrderRecord[]> {
-  const snapshot = await adminDatabaseRef('orders').orderByChild('userId').equalTo(userId).get();
-  const orders: OrderRecord[] = [];
-  snapshot.forEach((child) => {
-    const value = child.val() as Omit<OrderRecord, 'key'> | null;
-    if (value && child.key) orders.push({ ...value, key: child.key });
-    return false;
-  });
-  return orders.sort((a, b) => orderTime(b) - orderTime(a));
-}
-
-function orderSummaryText(order: OrderRecord) {
-  const items = (order.items || [])
-    .map((item) => `・${item.name || '商品'}${item.flavorDisplay ? `（${item.flavorDisplay}）` : ''} ×${item.qty || 1}`)
-    .join('\n');
-  return [
-    `取餐號 ${order.pickupNo || order.orderNo}（訂單編號 ${order.orderNo}）`,
-    items,
-    `金額 $${order.total ?? ''}，現場付款尚未付款`,
-  ].filter(Boolean).join('\n');
-}
-
-async function cancelKeywordReply(userId: string): Promise<ReplyMessage[]> {
-  let orders: OrderRecord[];
+async function cancelKeywordReply(userId: string, text: string): Promise<ReplyMessage[]> {
   try {
-    orders = await findOwnOrders(userId);
+    const result = await createCancelRequest({
+      userId,
+      message: text,
+      source: 'line-keyword',
+    });
+    const orderFields = result.order
+      ? {
+          orderId: result.order.key,
+          orderNo: String(result.order.orderNo ?? ''),
+          pickupNo: String(result.order.pickupNo || result.order.orderNo || ''),
+        }
+      : {};
+    // 寫入聊天紀錄讓 POS／LIFF 服務頁看得到（失敗不擋 Reply 回覆）。
+    try {
+      await appendChatMessage({
+        userId, sender: 'customer', text, source: 'line-keyword',
+        ...orderFields,
+        ...(result.request ? { cancelRequestId: result.request.id } : {}),
+      });
+      await appendChatMessage({
+        userId, sender: 'system', text: result.replyText, source: 'line-keyword',
+        ...orderFields,
+        ...(result.request ? { cancelRequestId: result.request.id } : {}),
+      });
+    } catch (error) {
+      console.error('[line-webhook] 寫入聊天紀錄失敗', error);
+    }
+    const suffix = result.outcome === 'created' || result.outcome === 'duplicate'
+      ? `\n\n查看申請狀態：${getLiffV2Url({ tab: 'service' })}`
+      : '';
+    return [{ type: 'text', text: `${result.replyText}${suffix}`, quickReply: quickReply() }];
   } catch (error) {
-    console.error('[line-webhook] 查詢客人訂單失敗', error);
+    console.error('[line-webhook] 關鍵字取消申請失敗', error);
     return [{ type: 'text', text: '不好意思，現在查不到你的訂單，請稍後再傳一次「取消訂單」，或直接聯絡店家。', quickReply: quickReply() }];
   }
-
-  const target = orders.find(isCancellableUnpaid);
-  if (!target) {
-    const active = orders.find((order) => !isOrderTerminal(order) && String(order.status || '').trim() !== 'completed');
-    let text: string;
-    if (active && getPaymentDisplayStatus(active) === '已付款') {
-      text = `你最近一筆訂單（取餐號 ${active.pickupNo || active.orderNo}）已經付款，無法直接取消。\n需要取消請聯絡店家協助退款處理。`;
-    } else if (active) {
-      text = `你最近一筆訂單（取餐號 ${active.pickupNo || active.orderNo}）店家已經接單製作中，無法自助取消。\n需要取消請直接聯絡店家。`;
-    } else {
-      text = '找不到可以取消的訂單。\n只有尚未付款、店家還沒接單的訂單可以自助取消；如果剛下單，請稍等幾秒再傳一次「取消訂單」。';
-    }
-    return [{ type: 'text', text, quickReply: quickReply() }];
-  }
-
-  const data = `action=cancel_order&orderId=${encodeURIComponent(target.key)}&orderNo=${encodeURIComponent(String(target.orderNo))}`;
-  const keepData = `action=keep_order&orderId=${encodeURIComponent(target.key)}&orderNo=${encodeURIComponent(String(target.orderNo))}`;
-  return [{
-    type: 'text',
-    text: `要取消這筆訂單嗎？\n\n${orderSummaryText(target)}\n\n取消後無法復原，需要的話請重新下單。`,
-    quickReply: {
-      items: [
-        { type: 'action', action: { type: 'postback', label: '確認取消', data, displayText: '確認取消這筆訂單' } },
-        { type: 'action', action: { type: 'postback', label: '保留訂單', data: keepData, displayText: '保留訂單' } },
-      ],
-    },
-  }];
-}
-
-type CancelOutcome = 'cancelled' | 'already_cancelled' | 'paid' | 'processing' | 'accepted' | 'not_found';
-
-async function cancelOrderByKeyword(userId: string, orderId: string, orderNo: string): Promise<{ outcome: CancelOutcome; order: OrderRecord | null }> {
-  const orderRef = adminDatabaseRef(`orders/${orderId}`);
-  const state: { outcome: CancelOutcome; seen: OrderRecord | null } = { outcome: 'not_found', seen: null };
-  // 原子交易內重驗：本人、未付款、待接單狀態，全部通過才寫入 cancelled。
-  // 欄位寫法與 cancelWaitingOrder（LIFF 免費取消）一致，POS 端看到的狀態相同。
-  const result = await orderRef.transaction((current) => {
-    state.outcome = 'not_found';
-    state.seen = null;
-    const latest = current as Omit<OrderRecord, 'key'> | null;
-    if (!latest || latest.userId !== userId || String(latest.orderNo) !== orderNo) return;
-    const order = { ...latest, key: orderId } as OrderRecord;
-    state.seen = order;
-    if (isOrderCancelled(order)) {
-      // 重複點確認：已取消就冪等回覆，不重複寫入。
-      state.outcome = 'already_cancelled';
-      return;
-    }
-    if (isOrderTerminal(order)) {
-      state.outcome = 'accepted';
-      return;
-    }
-    const status = String(order.status || '').trim();
-    if (!CANCELLABLE_STATUSES.has(status)) {
-      state.outcome = 'accepted';
-      return;
-    }
-    const payment = getPaymentDisplayStatus(order);
-    if (payment === '已付款') {
-      state.outcome = 'paid';
-      return;
-    }
-    if (payment === '付款處理中') {
-      state.outcome = 'processing';
-      return;
-    }
-    state.outcome = 'cancelled';
-    return {
-      ...latest,
-      status: 'cancelled',
-      voided: true,
-      cancelledBy: 'customer',
-      cancelledVia: 'line-keyword',
-      cancelledAt: new Date().toISOString(),
-      paymentStatus: 'cancelled',
-      refundStatus: null,
-      pointsReversalStatus: 'pending',
-      pointsReversalError: null,
-    };
-  });
-
-  if (result.committed && state.outcome === 'cancelled') {
-    // 與 LIFF 取消相同：撤銷該單點數（未付款待接單通常還沒入點，失敗不擋取消）。
-    try {
-      await reverseOrderPoints(orderNo, orderId);
-    } catch (error) {
-      console.error('[line-webhook] 關鍵字取消後撤銷點數失敗', error);
-    }
-  }
-  return { outcome: state.outcome, order: state.seen };
 }
 
 async function postbackReply(userId: string, data: string): Promise<ReplyMessage[] | null> {
@@ -297,25 +184,26 @@ async function postbackReply(userId: string, data: string): Promise<ReplyMessage
     return [{ type: 'text', text: '好的，這筆訂單保留，店家接單後會通知你取餐。', quickReply: quickReply() }];
   }
   if (action !== 'cancel_order') return null;
+  // 舊版「確認取消」postback（舊小卡／舊訊息）不再直接取消，
+  // 改為建立取消申請等店家同意，避免繞過店家確認。
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(orderId) || !orderNo) {
     return [{ type: 'text', text: '找不到這筆訂單，請重新傳一次「取消訂單」確認。', quickReply: quickReply() }];
   }
-
   try {
-    const { outcome, order } = await cancelOrderByKeyword(userId, orderId, orderNo);
-    const pickup = order ? `取餐號 ${order.pickupNo || order.orderNo}` : `訂單編號 ${orderNo}`;
-    const text = {
-      cancelled: `已取消你的訂單（${pickup}），不用到店取餐。\n想吃的時候隨時再點餐！`,
-      already_cancelled: `這筆訂單（${pickup}）已經取消了，不用再處理。`,
-      paid: `這筆訂單（${pickup}）已經付款，無法直接取消。\n需要取消請聯絡店家協助退款處理。`,
-      processing: `這筆訂單（${pickup}）付款處理中，暫時無法取消，請稍後再試或聯絡店家。`,
-      accepted: `這筆訂單（${pickup}）店家已經接單或已完成，無法自助取消。\n需要取消請直接聯絡店家。`,
-      not_found: '找不到這筆訂單，可能已經處理完畢。請重新傳一次「取消訂單」確認，或聯絡店家。',
-    }[outcome];
-    return [{ type: 'text', text, quickReply: quickReply() }];
+    const result = await createCancelRequest({
+      userId,
+      message: '取消訂單',
+      source: 'line-keyword',
+      orderId,
+      orderNo,
+    });
+    const suffix = result.outcome === 'created' || result.outcome === 'duplicate'
+      ? `\n\n查看申請狀態：${getLiffV2Url({ tab: 'service' })}`
+      : '';
+    return [{ type: 'text', text: `${result.replyText}${suffix}`, quickReply: quickReply() }];
   } catch (error) {
-    console.error('[line-webhook] 關鍵字取消訂單失敗', error);
-    return [{ type: 'text', text: '不好意思，取消沒有成功，請稍後再傳一次「取消訂單」，或直接聯絡店家。', quickReply: quickReply() }];
+    console.error('[line-webhook] 舊版確認取消改申請失敗', error);
+    return [{ type: 'text', text: '不好意思，取消申請沒有送出，請稍後再傳一次「取消訂單」，或直接聯絡店家。', quickReply: quickReply() }];
   }
 }
 
@@ -360,7 +248,7 @@ export async function POST(request: Request) {
         await replyText(event.replyToken, '取消訂單請私訊官方帳號傳「取消訂單」，我再幫你確認是哪一筆。');
         continue;
       }
-      await replyMessages(event.replyToken, await cancelKeywordReply(userId));
+      await replyMessages(event.replyToken, await cancelKeywordReply(userId, text));
       continue;
     }
     const reply = await keywordReply(text);

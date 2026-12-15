@@ -46,6 +46,10 @@ type Order = Record<string, unknown> & { id?: string; orderNo?: string; pickupNo
 type Points = { balance?: number; entries?: Record<string, { delta?: number; type?: string; sourceLabel?: string; createdAt?: number; orderNo?: string }>; rewardVouchers?: Record<string, { id?: string; title?: string; pointsCost?: number; status?: string; issuedAt?: number }> };
 // 舊官方集點卡轉移狀態（唯讀）：由 POS 店員核對章數後寫入，客人不能自己領點。
 type LegacyCardTransfer = { transferred: boolean; stamps?: number; points?: number; transferredAt?: number | string; balance?: number };
+// LIFF 內建聊天＋取消申請（店主定案：客人傳「取消訂單」只建立申請，店家同意才取消）
+type ChatMessage = { id: string; sender: 'customer' | 'system' | 'store'; text: string; createdAt?: number; cancelRequestId?: string; pickupNo?: string };
+type CancelRequest = { id: string; orderId?: string; orderNo?: string; pickupNo?: string; status: 'pending' | 'approved' | 'rejected'; createdAt?: number; decisionNote?: string };
+const CANCEL_REQUEST_LABEL: Record<string, string> = { pending: '待店家確認', approved: '已同意取消', rejected: '店家拒絕取消' };
 function formatTransferDate(value: number | string | undefined) {
   if (value === undefined || value === '') return '';
   const date = new Date(value);
@@ -62,7 +66,7 @@ const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = 
   home: { kicker: 'OMG! ON MY GELATO', title: '今天想吃什麼口味？', desc: '今日口味每日新鮮上架，線上點餐到店取餐。' },
   points: { kicker: 'POINTS', title: '點數兌換', desc: '' },
   qr: { kicker: 'PAYMENT CODE', title: '付款碼', desc: '結帳時出示給店員掃描，快速集點。' },
-  service: { kicker: 'SERVICE', title: '服務', desc: '訂單狀態、許願池與門市資訊。' },
+  service: { kicker: 'SERVICE', title: '服務', desc: '訂單狀態、與店家對話、許願池與門市資訊。' },
   member: { kicker: 'MEMBER CENTER', title: '會員中心', desc: '你的點數與兌換券。' },
 };
 
@@ -74,7 +78,7 @@ const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = 
 // 並存 sessionStorage，登入回來（redirectUri 不能帶參數，否則與 Callback URL
 // 不符被 LINE 擋）再還原到小卡指定的分頁，還原後清除避免之後開首頁又跳舊分頁。
 const ENTRY_KEY = 'omg-liff-v2-entry';
-const BUILD_MARKER = 'Preview 2026-12-15 訂單進度即時更新';
+const BUILD_MARKER = 'Preview 2026-12-15 LIFF聊天取消申請';
 function entryParams(): { params: URLSearchParams; fromUrl: boolean } {
   const params = new URLSearchParams();
   if (typeof window === 'undefined') return { params, fromUrl: false };
@@ -226,6 +230,11 @@ export default function LiffV2() {
   const [closeCountdown, setCloseCountdown] = useState(0);
   const closeTimerRef = useRef<number | null>(null);
   const [wish, setWish] = useState('');
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [cancelRequests, setCancelRequests] = useState<CancelRequest[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [chatBusy, setChatBusy] = useState(false);
+  const chatBoxRef = useRef<HTMLDivElement | null>(null);
   const [memberForm, setMemberForm] = useState({ name: '', phone: '', birthday: '', email: '' });
   const [profileReward, setProfileReward] = useState<{ points: number; claimed: boolean }>({ points: 20, claimed: false });
   const [savingProfile, setSavingProfile] = useState(false);
@@ -297,16 +306,22 @@ export default function LiffV2() {
   const refreshMember = useCallback(async () => {
     const accessToken = tokenRef.current;
     if (!accessToken) return;
-    const [p, o, legacy] = await Promise.allSettled([
+    const [p, o, legacy, chat] = await Promise.allSettled([
       postJson('/api/member/points', { accessToken }),
       postJson('/api/orders', { accessToken }),
       postJson('/api/member/legacy-card-transfer/status', { accessToken }),
+      postJson('/api/member/chat', { accessToken, action: 'list' }),
     ]);
     if (p.status === 'fulfilled') setPoints(p.value.points || {});
     if (o.status === 'fulfilled') setOrders(o.value.orders || []);
     // 舊集點卡狀態查詢失敗只影響該卡片，不擋點數/訂單等其他功能。
     if (legacy.status === 'fulfilled') { setLegacyCard(legacy.value as LegacyCardTransfer); setLegacyCardError(false); }
     else setLegacyCardError(true);
+    // 聊天／取消申請狀態跟著服務頁 5 秒輪詢更新，店家決定後客人不用重整。
+    if (chat.status === 'fulfilled') {
+      setChatMessages(chat.value.messages || []);
+      setCancelRequests(chat.value.cancelRequests || []);
+    }
   }, []);
 
   useEffect(() => {
@@ -536,15 +551,31 @@ export default function LiffV2() {
     finally { setBusy(false); }
   };
 
-  const cancelOrder = async (order: Order) => {
-    if (busy) return;
-    setBusy(true);
+  // 取消訂單改走 LIFF 聊天窗口：送出申請等店家同意，不直接取消。
+  const sendChat = async (text: string, order?: Order) => {
+    const trimmed = text.trim();
+    if (!trimmed || chatBusy || !tokenRef.current) return;
+    setChatBusy(true);
     try {
-      await postJson('/api/cancel-order', { orderNo: order.orderNo, orderId: order.id, accessToken: tokenRef.current });
-      showToast('訂單已取消');
+      const r = await postJson('/api/member/chat', {
+        accessToken: tokenRef.current,
+        action: 'send',
+        text: trimmed,
+        ...(order ? { orderId: order.id, orderNo: order.orderNo } : {}),
+      });
+      setChatMessages(r.messages || []);
+      setCancelRequests(r.cancelRequests || []);
+      setChatInput('');
+      if (r.outcome === 'created') showToast('取消申請已送出，請等店家確認');
+      else if (r.outcome === 'duplicate') showToast('已送出申請，正在等店家確認');
       void refreshMember();
-    } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '取消失敗，請稍後再試')); }
-    finally { setBusy(false); }
+      window.setTimeout(() => chatBoxRef.current?.scrollTo({ top: chatBoxRef.current.scrollHeight, behavior: 'smooth' }), 50);
+    } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '訊息送出失敗，請稍後再試')); }
+    finally { setChatBusy(false); }
+  };
+  const requestCancelOrder = (order: Order) => {
+    document.getElementById('store-chat')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    void sendChat(`取消訂單（取餐號 ${order.pickupNo || order.orderNo}）`, order);
   };
 
   const submitWish = async () => {
@@ -834,11 +865,49 @@ export default function LiffV2() {
                 <button className="btn primary big" disabled={payingOrderNo === String(o.orderNo)}
                   onClick={() => void startLinePay(String(o.orderNo))}>
                   {payingOrderNo === String(o.orderNo) ? '前往 LINE Pay…' : '立即用 LINE Pay 付款'}</button>)}
-              {['waiting_accept', 'pending'].includes(String(o.status)) && (
-                <button className="btn danger" disabled={busy} onClick={() => cancelOrder(o)}>免費取消訂單</button>)}
+              {(() => {
+                const req = cancelRequests.find((r) => String(r.orderNo) === String(o.orderNo) || (o.id && r.orderId === o.id));
+                return req ? <p className="muted">取消申請：<strong>{CANCEL_REQUEST_LABEL[req.status] || req.status}</strong>{req.decisionNote ? `・${req.decisionNote}` : ''}</p> : null;
+              })()}
+              {['waiting_accept', 'pending'].includes(String(o.status))
+                && !cancelRequests.some((r) => r.status === 'pending' && (String(r.orderNo) === String(o.orderNo) || (o.id && r.orderId === o.id))) && (
+                <button className="btn danger" disabled={chatBusy || !profile} onClick={() => requestCancelOrder(o)}>申請取消訂單</button>)}
             </article>
             );
           }) : <p className="muted">尚無訂單</p>}
+          <h2>與店家對話</h2>
+          <article className="card" id="store-chat">
+            <p className="muted">有問題直接在這裡傳訊息給店家。要取消訂單請傳「取消訂單」，系統會送出申請等店家確認，店家同意後才會取消。</p>
+            {cancelRequests.length > 0 && (
+              <div className="cancelReqList">
+                {cancelRequests.slice(0, 3).map((r) => (
+                  <p key={r.id} className="row"><span>取餐號 {r.pickupNo || r.orderNo} 取消申請</span><strong className={`reqStatus ${r.status}`}>{CANCEL_REQUEST_LABEL[r.status] || r.status}</strong></p>
+                ))}
+              </div>
+            )}
+            <div className="chatBox" ref={chatBoxRef}>
+              {chatMessages.length ? chatMessages.map((m) => (
+                <div key={m.id} className={`chatRow ${m.sender === 'customer' ? 'mine' : 'theirs'}`}>
+                  <div className={`chatBubble ${m.sender}`}>
+                    {m.sender === 'store' && <span className="chatFrom">店家</span>}
+                    {m.text}
+                  </div>
+                </div>
+              )) : <p className="muted chatEmpty">{profile ? '還沒有訊息，傳「取消訂單」可以申請取消最近一筆未付款訂單。' : '登入 LINE 後可以傳訊息給店家。'}</p>}
+            </div>
+            <div className="chatQuick">
+              <button className="chip btnChip" disabled={chatBusy || !profile} onClick={() => void sendChat('取消訂單')}>取消訂單</button>
+            </div>
+            <div className="chatInputRow">
+              <input className="input chatInput" value={chatInput} maxLength={500}
+                placeholder={profile ? '傳訊息給店家…' : '登入 LINE 後傳訊息'}
+                disabled={!profile}
+                onChange={(e) => setChatInput(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') void sendChat(chatInput); }} />
+              <button className="btn primary chatSend" disabled={chatBusy || !profile || !chatInput.trim()} onClick={() => void sendChat(chatInput)}>
+                {chatBusy ? '送出中…' : '送出'}</button>
+            </div>
+          </article>
           <h2>許願池</h2>
           <article className="card">
             <input className="input" value={wish} onChange={(e) => setWish(e.target.value)} placeholder="想吃什麼口味？" maxLength={40} />
@@ -1048,5 +1117,24 @@ button.chip{cursor:pointer}
 .payOption span{color:rgba(31,41,37,.55);font-size:13px;line-height:1.4}
 .payOption.sel{border-color:var(--terracotta);outline:2px solid var(--terracotta);background:rgba(217,111,61,.05)}
 .payOption:disabled{opacity:.5}
+.cancelReqList{border:1px solid rgba(31,41,37,.1);border-radius:12px;padding:10px 12px;margin:10px 0;background:var(--paper)}
+.cancelReqList p{margin:4px 0;font-size:14px}
+.reqStatus.pending{color:var(--terracotta)}
+.reqStatus.approved{color:var(--forest)}
+.reqStatus.rejected{color:#b3261e}
+.chatBox{max-height:340px;overflow-y:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:8px;padding:12px 2px;margin-top:6px}
+.chatRow{display:flex}
+.chatRow.mine{justify-content:flex-end}
+.chatRow.theirs{justify-content:flex-start}
+.chatBubble{max-width:82%;padding:10px 14px;border-radius:16px;font-size:15px;line-height:1.55;white-space:pre-wrap;word-break:break-word}
+.chatBubble.customer{background:var(--forest);color:#fff;border-bottom-right-radius:4px}
+.chatBubble.system{background:var(--mist);color:var(--ink);border-bottom-left-radius:4px}
+.chatBubble.store{background:#fdf1ea;color:var(--ink);border:1px solid rgba(217,111,61,.35);border-bottom-left-radius:4px}
+.chatFrom{display:block;font-size:12px;font-weight:700;color:var(--terracotta);margin-bottom:2px}
+.chatEmpty{text-align:center;margin:12px 0}
+.chatQuick{display:flex;gap:8px;margin:6px 0 10px}
+.chatInputRow{display:flex;gap:8px;align-items:stretch}
+.chatInput{flex:1;min-width:0}
+.chatSend{flex:none;min-height:48px}
 @media (max-width:380px){.nav button{font-size:12px}.liffv2 h1{font-size:25px}.balance{font-size:60px}.grid2{gap:10px}.productName{font-size:16px}.productRow{gap:12px;padding:14px}.productTile{width:72px;height:72px;font-size:36px}.productBtn{min-width:92px;padding:11px 14px}.slotGrid{grid-template-columns:repeat(3,1fr)}}
 `;
