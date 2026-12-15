@@ -1,8 +1,9 @@
 import { adminDatabaseRef } from '@/lib/firebase-admin';
 import { getPaymentDisplayStatus, isOrderCancelled, isOrderTerminal } from '@/lib/order-status';
 
-// 客人取消訂單申請（店主 2026-12-15 定案）：客人不能直接取消，必須透過
-// LIFF 指定訂單卡內申請，系統建立申請、店家在 POS 同意後才取消。
+// 客人取消訂單申請（店主 2026-12-15 定案）：客人不能直接取消，可在
+// LIFF 指定訂單卡內申請，或在 LINE 傳「取消訂單」由系統自動找最近一筆
+// 可申請訂單建立申請；店家在 POS 同意後才取消，客人傳「取消結果」查詢。
 // 全程 LIFF 內／Reply API，不發 LINE Push、不扣推播額度。
 //
 // RTDB 節點（POS 端對接格式）：
@@ -25,11 +26,14 @@ import { getPaymentDisplayStatus, isOrderCancelled, isOrderTerminal } from '@/li
 //     POS 讀 pos/chatMessages 即可看到客人訊息；店家回覆寫 sender:'store' 同節點，
 //     客人端輪詢 /api/member/chat 就看得到（不需 LINE Push）。
 //
-// 可申請範圍比照既有關鍵字取消規則：未付款、店家尚未接單
-// （status 為 ''/waiting/pending/waiting_accept/等待接單/等待店家接單）。
-// 已付款（需退款）或已接單製作中不建立申請，回覆請聯絡店家。
+// 可申請範圍（店主 2026-12-15 放寬）：未付款、還沒可取餐前都可以申請，
+// 含自動接單的 accepted／preparing；ready（可取餐）後與已完成不可申請。
+// 已付款（需退款）或付款處理中不建立申請，回覆請聯絡店家。
 
-export const CANCELLABLE_STATUSES = new Set(['', 'waiting', 'pending', 'waiting_accept', '等待接單', '等待店家接單']);
+export const CANCELLABLE_STATUSES = new Set([
+  '', 'waiting', 'pending', 'waiting_accept', 'accepted', 'preparing',
+  '等待接單', '等待店家接單', '已接單', '製作中',
+]);
 
 export type CancelOrderRecord = {
   key: string;
@@ -176,7 +180,7 @@ export type CancelRequestOutcome =
   | 'duplicate'      // 同一訂單已有 pending 申請
   | 'paid'           // 已付款，請聯絡店家退款
   | 'processing'     // 付款處理中
-  | 'accepted'       // 已接單製作中／已完成
+  | 'accepted'       // 已可取餐／已完成（名稱沿用舊版，語意為不可申請）
   | 'already_cancelled'
   | 'not_found';     // 找不到可申請訂單（非本人或無訂單）
 
@@ -192,7 +196,7 @@ function pickupLabel(order: CancelOrderRecord) {
 }
 
 // 建立取消申請（不直接取消訂單）。orderId 有給就綁該筆（仍驗本人），
-// 沒給就綁該 LINE 帳號最近一筆可申請的未付款待接單訂單。
+// 沒給就綁該 LINE 帳號最近一筆可申請的未付款、未可取餐訂單（LINE 關鍵字用）。
 export async function createCancelRequest(input: {
   userId: string;
   displayName?: string;
@@ -234,12 +238,12 @@ export async function createCancelRequest(input: {
       if (active) {
         return {
           outcome: 'accepted', request: null, order: active,
-          replyText: `你最近一筆訂單（${pickupLabel(active)}）店家已經接單製作中，無法在這裡申請取消。\n需要取消請直接聯絡店家。`,
+          replyText: `你最近一筆訂單（${pickupLabel(active)}）已經可取餐，無法申請取消。\n需要協助請直接聯絡店家。`,
         };
       }
       return {
         outcome: 'not_found', request: null, order: null,
-        replyText: '找不到可以申請取消的訂單。\n只有尚未付款、店家還沒接單的訂單可以申請取消；如果剛下單，請稍等幾秒再從該訂單卡申請。',
+        replyText: '找不到可以申請取消的訂單。\n只有尚未付款、還沒可取餐的訂單可以申請取消；如果剛下單，請稍等幾秒再試一次。',
       };
     }
   }
@@ -267,7 +271,7 @@ export async function createCancelRequest(input: {
   if (!isCancellableUnpaid(target)) {
     return {
       outcome: 'accepted', request: null, order: target,
-      replyText: `這筆訂單（${pickupLabel(target)}）店家已經接單製作中或已完成，無法在這裡申請取消。\n需要取消請直接聯絡店家。`,
+      replyText: `這筆訂單（${pickupLabel(target)}）已經可取餐或已完成，無法申請取消。\n需要協助請直接聯絡店家。`,
     };
   }
 
@@ -283,7 +287,7 @@ export async function createCancelRequest(input: {
         outcome: 'duplicate',
         request: { ...existing, id: claim.requestId },
         order: target,
-        replyText: `這筆訂單（${pickupLabel(target)}）已經送出取消申請，正在等店家確認，不用重複申請。\n結果會顯示在這裡和 LIFF 服務頁。`,
+        replyText: `這筆訂單（${pickupLabel(target)}）已經送出取消申請，正在等店家確認，不用重複申請。\n結果會顯示在 LIFF 訂單卡，在 LINE 傳「取消結果」也可以查詢。`,
       };
     }
   }
@@ -322,7 +326,7 @@ export async function createCancelRequest(input: {
       outcome: 'duplicate',
       request: existing,
       order: target,
-      replyText: `這筆訂單（${pickupLabel(target)}）已經送出取消申請，正在等店家確認，不用重複申請。\n結果會顯示在這裡和 LIFF 服務頁。`,
+      replyText: `這筆訂單（${pickupLabel(target)}）已經送出取消申請，正在等店家確認，不用重複申請。\n結果會顯示在 LIFF 訂單卡，在 LINE 傳「取消結果」也可以查詢。`,
     };
   }
 
@@ -353,6 +357,6 @@ export async function createCancelRequest(input: {
     outcome: 'created',
     request,
     order: target,
-    replyText: `已收到你的取消申請（${pickupLabel(target)}），已通知店家，請等店家確認。\n店家確認前訂單還沒有取消；結果會顯示在這裡和 LIFF 服務頁。`,
+    replyText: `已收到你的取消申請（${pickupLabel(target)}），已通知店家，請等店家確認。\n店家確認前訂單還沒有取消；結果會顯示在 LIFF 訂單卡，在 LINE 傳「取消結果」也可以查詢。`,
   };
 }

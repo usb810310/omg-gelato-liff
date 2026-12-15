@@ -46,7 +46,7 @@ type Order = Record<string, unknown> & { id?: string; orderNo?: string; pickupNo
 type Points = { balance?: number; entries?: Record<string, { delta?: number; type?: string; sourceLabel?: string; createdAt?: number; orderNo?: string }>; rewardVouchers?: Record<string, { id?: string; title?: string; pointsCost?: number; status?: string; issuedAt?: number }> };
 // 舊官方集點卡轉移狀態（唯讀）：由 POS 店員核對章數後寫入，客人不能自己領點。
 type LegacyCardTransfer = { transferred: boolean; stamps?: number; points?: number; transferredAt?: number | string; balance?: number };
-// LIFF 內建聊天＋取消申請（店主定案：客人傳「取消訂單」只建立申請，店家同意才取消）
+// LIFF 內建聊天＋取消申請（店主定案：訂單卡或 LINE 傳「取消訂單」只建立申請，店家同意才取消；未付款、未可取餐前可申請）
 type ChatMessage = { id: string; sender: 'customer' | 'system' | 'store'; text: string; createdAt?: number; cancelRequestId?: string; pickupNo?: string };
 type CancelRequest = { id: string; orderId?: string; orderNo?: string; pickupNo?: string; status: 'pending' | 'approved' | 'rejected'; createdAt?: number; decisionNote?: string };
 const CANCEL_REQUEST_LABEL: Record<string, string> = { pending: '待店家確認', approved: '已同意取消', rejected: '店家拒絕取消' };
@@ -78,7 +78,7 @@ const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = 
 // 並存 sessionStorage，登入回來（redirectUri 不能帶參數，否則與 Callback URL
 // 不符被 LINE 擋）再還原到小卡指定的分頁，還原後清除避免之後開首頁又跳舊分頁。
 const ENTRY_KEY = 'omg-liff-v2-entry';
-const BUILD_MARKER = 'Preview 2026-12-15 取消申請只在訂單內';
+const BUILD_MARKER = 'Preview 2026-12-15 LINE取消自動申請・未可取餐前可申請';
 function entryParams(): { params: URLSearchParams; fromUrl: boolean } {
   const params = new URLSearchParams();
   if (typeof window === 'undefined') return { params, fromUrl: false };
@@ -551,7 +551,7 @@ export default function LiffV2() {
     finally { setBusy(false); }
   };
 
-  // 取消申請只在指定訂單卡內送出，等店家同意，不直接取消；聊天室不顯示取消入口。
+  // 取消申請在指定訂單卡內送出（LINE 傳「取消訂單」也會自動建申請），等店家同意，不直接取消；聊天室不顯示取消入口。
   const sendChat = async (text: string, order?: Order) => {
     const trimmed = text.trim();
     if (!trimmed || chatBusy || !tokenRef.current) return;
@@ -868,10 +868,11 @@ export default function LiffV2() {
                 const req = cancelRequests.find((r) => String(r.orderNo) === String(o.orderNo) || (o.id && r.orderId === o.id));
                 return req ? <p className="muted">取消申請：<strong>{CANCEL_REQUEST_LABEL[req.status] || req.status}</strong>{req.decisionNote ? `・${req.decisionNote}` : ''}</p> : null;
               })()}
-              {['waiting_accept', 'pending'].includes(String(o.status))
+              {!paid && o.paymentStatus !== 'processing' && o.payment !== '付款處理中'
+                && ['', 'waiting', 'waiting_accept', 'pending', 'accepted', 'preparing'].includes(String(o.status || ''))
                 && !cancelRequests.some((r) => r.status === 'pending' && (String(r.orderNo) === String(o.orderNo) || (o.id && r.orderId === o.id))) && (
                 <>
-                  <p className="muted">需要取消這筆訂單，可在這裡送出申請；店家確認同意後才會取消，結果顯示在這張訂單卡。</p>
+                  <p className="muted">未付款、還沒可取餐前可申請取消這筆訂單；店家確認同意後才會取消，結果顯示在這張訂單卡。</p>
                   <button className="btn danger" disabled={chatBusy || !profile} onClick={() => requestCancelOrder(o)}>申請取消這筆訂單</button>
                 </>)}
             </article>
