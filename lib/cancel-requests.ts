@@ -141,26 +141,29 @@ export async function appendChatMessage(input: {
   return message;
 }
 
+// 注意：pos/* 節點在 RTDB rules 沒有 .indexOn，orderByChild 查詢會直接
+// 丟 "Index not defined" 讓聊天連線失敗（2026-12-15 店主實測）。這兩個
+// list 一律整節點讀回來在伺服器排序/過濾，不依賴 rules 索引，店主不需改 rules。
 export async function listChatMessages(userId: string, limit = 50): Promise<ChatMessage[]> {
   const memberKey = memberKeyFor(userId);
-  const snapshot = await adminDatabaseRef(`pos/chatMessages/${memberKey}`)
-    .orderByChild('createdAt').limitToLast(limit).get();
+  const snapshot = await adminDatabaseRef(`pos/chatMessages/${memberKey}`).get();
   const messages: ChatMessage[] = [];
   snapshot.forEach((child) => {
     const value = child.val() as ChatMessage | null;
     if (value && typeof value.text === 'string') messages.push({ ...value, id: child.key || value.id || '' });
     return false;
   });
-  return messages.sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0));
+  return messages
+    .sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0))
+    .slice(-limit);
 }
 
 export async function listOwnCancelRequests(userId: string, limit = 10): Promise<CancelRequest[]> {
-  const snapshot = await adminDatabaseRef('pos/cancelRequests')
-    .orderByChild('lineUserId').equalTo(userId).get();
+  const snapshot = await adminDatabaseRef('pos/cancelRequests').get();
   const requests: CancelRequest[] = [];
   snapshot.forEach((child) => {
     const value = child.val() as CancelRequest | null;
-    if (value) requests.push({ ...value, id: child.key || value.id || '' });
+    if (value && value.lineUserId === userId) requests.push({ ...value, id: child.key || value.id || '' });
     return false;
   });
   return requests
