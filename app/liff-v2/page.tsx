@@ -12,7 +12,7 @@ import liff from '@line/liff';
 import QRCode from 'qrcode';
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getDatabase, onValue, ref } from 'firebase/database';
-import { getShopStatus, type BusinessHours } from '@/lib/business-hours';
+import { getShopStatus, specialDayFor, type BusinessHours } from '@/lib/business-hours';
 import { MEMBER_REWARD_OPTIONS } from '@/lib/member-rewards';
 
 const firebaseConfig = {
@@ -94,7 +94,7 @@ const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = 
 // 並存 sessionStorage，登入回來（redirectUri 不能帶參數，否則與 Callback URL
 // 不符被 LINE 擋）再還原到小卡指定的分頁，還原後清除避免之後開首頁又跳舊分頁。
 const ENTRY_KEY = 'omg-liff-v2-entry';
-const BUILD_MARKER = 'Preview 2026-12-16 事件通知鈴鐺・最新10封';
+const BUILD_MARKER = 'Preview 2026-12-16 營業狀態特殊日期格式相容';
 // 已轉移卡片移除狀態：綁 LINE userId 存 localStorage，換帳號不會誤隱藏；只隱藏已轉移卡，未轉移入口不受影響。
 const legacyCardDismissedKey = (userId: string) => `omg-liff-v2-legacy-card-dismissed:${userId}`;
 function entryParams(): { params: URLSearchParams; fromUrl: boolean } {
@@ -142,7 +142,7 @@ function toMinutes(t: string) { const [h, m] = String(t).split(':').map(Number);
 function daySchedule(hours: BusinessHours | null, day: PickupDay, at = new Date()) {
   const clock = taipeiClock(day === 'tomorrow' ? 1 : 0, at);
   const weekly = { open: true, start: '13:00', end: '20:00', ...((hours as Record<string, unknown> | null)?.[clock.dayKey] as object || {}) } as { open?: boolean; start?: string; end?: string };
-  const special = hours?.specialDates?.[clock.dateKey];
+  const special = specialDayFor(hours, clock.dateKey);
   return { clock, schedule: special ? { ...weekly, ...special, isSpecial: true } : { ...weekly, isSpecial: false } };
 }
 function pickupSlots(hours: BusinessHours | null, day: PickupDay, at = new Date()): Array<{ slot: string; disabled: boolean }> {

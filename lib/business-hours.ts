@@ -7,12 +7,51 @@ export type SpecialDayHours = {
   sourceAnnouncementId?: string;
   updatedAt?: number;
 };
+// POS 寫陣列 [{date, mode:'closed'|'custom', start, end, reason}]，
+// 舊系統／公告同步寫物件 {'YYYY-MM-DD': {open, start, end, reason}}，
+// RTDB 也可能把陣列存成數字 key 物件；讀取端一律正規化後再判讀。
+export type SpecialDateEntry = {
+  date?: string;
+  mode?: 'closed' | 'custom' | string;
+  open?: boolean;
+  start?: string;
+  end?: string;
+  reason?: string;
+  sourceAnnouncementId?: string;
+  updatedAt?: number;
+};
 export type BusinessHours = Partial<Record<'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun', DayHours>> & {
   shopMode?: 'auto' | 'open' | 'closed' | 'off';
   shopClosed?: boolean;
   hoursAnnouncement?: string;
-  specialDates?: Record<string, SpecialDayHours>;
+  specialDates?: Record<string, SpecialDayHours | SpecialDateEntry> | SpecialDateEntry[];
 };
+
+export function specialDayFor(hours: BusinessHours | null | undefined, dateKey: string): SpecialDayHours | undefined {
+  const raw = hours?.specialDates;
+  if (!raw || typeof raw !== 'object') return undefined;
+  let entry: SpecialDateEntry | undefined;
+  if (Array.isArray(raw)) {
+    entry = raw.find((item) => item && typeof item === 'object' && item.date === dateKey);
+  } else if (raw[dateKey] && typeof raw[dateKey] === 'object') {
+    entry = raw[dateKey] as SpecialDateEntry;
+  } else {
+    // RTDB 陣列可能變成 {'0': {date: ...}} 數字 key 物件。
+    entry = Object.values(raw).find(
+      (item): item is SpecialDateEntry => Boolean(item) && typeof item === 'object' && (item as SpecialDateEntry).date === dateKey,
+    );
+  }
+  if (!entry) return undefined;
+  const open = typeof entry.open === 'boolean' ? entry.open : entry.mode !== 'closed';
+  return {
+    open,
+    ...(entry.start ? { start: entry.start } : {}),
+    ...(entry.end ? { end: entry.end } : {}),
+    ...(entry.reason ? { reason: entry.reason } : {}),
+    ...(entry.sourceAnnouncementId ? { sourceAnnouncementId: entry.sourceAnnouncementId } : {}),
+    ...(entry.updatedAt ? { updatedAt: entry.updatedAt } : {}),
+  };
+}
 
 export type ShopStatus = {
   isOpen: boolean;
@@ -60,7 +99,7 @@ function dayKeyForDate(dateKey: string): DayKey {
 function dayHours(hours: BusinessHours, dateKey: string) {
   const key = dayKeyForDate(dateKey);
   const weekly = { ...DEFAULT_HOURS, ...(hours[key] || {}) };
-  const special = hours.specialDates?.[dateKey];
+  const special = specialDayFor(hours, dateKey);
   return special ? { ...weekly, ...special, isSpecial: true } : { ...weekly, isSpecial: false };
 }
 
