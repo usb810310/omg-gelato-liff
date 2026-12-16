@@ -9,10 +9,18 @@ function clean(value: unknown, max = 200) {
   return typeof value === 'string' ? value.trim().slice(0, max) : '';
 }
 
-// 個人資料必填：姓名、手機、生日；Email 選填。填補完成一次性送點（後台可調，預設 20）。
+// 個人資料必填：姓氏＋稱謂（先生/小姐）、手機、生日；Email 選填。填補完成一次性送點（後台可調，預設 20）。
+// 姓名欄位 name 存「姓氏＋稱謂」（例：陳先生），POS/訂單顯示沿用；另存 surname/title 供表單還原。
+// 舊資料只有全名時，登入同步不改寫 name，客人下次儲存才換成姓氏＋稱謂。
 function profileFields(source: Record<string, unknown>) {
+  const rawName = clean(source.name, 40);
+  const titleMatch = rawName.match(/^(.+?)(先生|小姐)$/);
+  const surname = (clean(source.surname, 8).replace(/\s/g, '').replace(/(先生|小姐)$/, '').slice(0, 4)) || (titleMatch ? titleMatch[1].slice(0, 4) : '');
+  const title = ['先生', '小姐'].includes(clean(source.title, 4)) ? clean(source.title, 4) : (titleMatch ? titleMatch[2] : '');
   return {
-    name: clean(source.name, 40),
+    surname,
+    title,
+    name: surname && title ? `${surname}${title}` : rawName,
     phone: clean(source.phone, 20).replace(/[\s-]/g, ''),
     birthday: clean(source.birthday, 10),
     email: clean(source.email, 120),
@@ -20,7 +28,8 @@ function profileFields(source: Record<string, unknown>) {
 }
 function missingFields(f: ReturnType<typeof profileFields>) {
   const missing: string[] = [];
-  if (!f.name) missing.push('姓名');
+  if (!f.surname) missing.push('姓氏');
+  if (!f.title) missing.push('稱謂（先生/小姐）');
   if (!/^09\d{8}$/.test(f.phone)) missing.push('手機');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(f.birthday) || Number.isNaN(Date.parse(f.birthday)) || Date.parse(f.birthday) > Date.now()) missing.push('生日');
   return missing;
@@ -56,7 +65,7 @@ export async function POST(request: Request) {
       }
     }
     const fields = action === 'save' ? incoming : saved;
-    const complete = missingFields(fields).length === 0;
+    const complete = missingFields(fields).length === 0 || (action !== 'save' && Boolean(existing.profileComplete));
 
     const profile: Record<string, unknown> = {
       ...existing,
@@ -67,6 +76,8 @@ export async function POST(request: Request) {
       displayName: lineMember?.displayName || clean(body?.displayName) || existing.displayName || null,
       pictureUrl: lineMember?.pictureUrl || clean(body?.pictureUrl, 1000) || existing.pictureUrl || null,
       name: fields.name || null,
+      surname: fields.surname || null,
+      title: fields.title || null,
       phone: fields.phone || null,
       birthday: fields.birthday || null,
       email: fields.email || null,

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#f2eee7" />
+  <meta name="theme-color" content="#173f35" />
   <title>OMG! Gelato｜今日口味</title>
   <script type="importmap">
     {
@@ -13,107 +13,91 @@
       }
     }
   </script>
-  <script src="/business-hours-rules.js?v=20261116-2"></script>
+  <script src="/business-hours-rules.js?v=20261216-3"></script>
   <style>
-    :root { --canvas:#f2eee7; --ink:#202c2b; --muted:#7e8984; --paper:#fffefa; --line:#dfe4df; --coral:#ff785f; --mint:#b9d98d; --deep:#213635; --closed:#b75f51; --amber:#c28a42; --sold:#9b9f9a; }
-    * { box-sizing:border-box; }
-    html, body { min-height:100%; margin:0; background:var(--canvas); color:var(--ink); }
-    body { padding:18px 14px 28px; font-family:ui-sans-serif,-apple-system,BlinkMacSystemFont,"Noto Sans TC","PingFang TC",sans-serif; }
-    button { font:inherit; }
-    .board { width:min(100%, 460px); margin:0 auto; }
-    .topline { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 2px 18px; }
-    .identity { display:flex; align-items:center; gap:10px; min-width:0; }
-    .logo { width:34px; height:34px; object-fit:contain; border-radius:12px; background:#fff; box-shadow:0 5px 12px #4f5e5220; }
-    .identity-copy { min-width:0; }
-    .identity-title { margin:0; color:var(--deep); font-size:14px; font-weight:950; letter-spacing:-.04em; }
-    .identity-subtitle { margin:3px 0 0; overflow:hidden; color:var(--muted); font-size:9px; letter-spacing:.03em; text-overflow:ellipsis; white-space:nowrap; }
-    .sync { display:inline-flex; align-items:center; gap:5px; color:var(--muted); font-size:9px; font-weight:700; white-space:nowrap; }
-    .sync-dot { width:7px; height:7px; border-radius:50%; background:var(--amber); }
-    .sync-dot.online { background:#6aa856; box-shadow:0 0 0 4px #6aa8561f; }
-    .sync-dot.offline { background:#d56a5c; }
-    .masthead { position:relative; min-height:188px; overflow:hidden; padding:23px 22px 20px; border-radius:31px; color:#f6f7ef; background:var(--deep); box-shadow:0 18px 35px #34474429; }
-    .masthead::before,.masthead::after { content:""; position:absolute; border-radius:50%; pointer-events:none; }
-    .masthead::before { width:230px; height:230px; right:-90px; top:-105px; background:#b9d98d3d; }
-    .masthead::after { width:150px; height:150px; right:22px; bottom:-100px; background:#ff785f50; }
-    .masthead-kicker { position:relative; z-index:1; margin:0; color:#cce4a4; font-size:9px; font-weight:950; letter-spacing:.22em; }
-    .masthead h1 { position:relative; z-index:1; max-width:245px; margin:13px 0 9px; font-size:34px; line-height:.98; letter-spacing:-.1em; }
-    .masthead-copy { position:relative; z-index:1; max-width:245px; margin:0; color:#d5dfd7; font-size:11px; line-height:1.6; }
-    .orbit { position:absolute; z-index:1; right:25px; bottom:19px; display:grid; place-items:center; width:82px; height:82px; border:1px solid #ffffff33; border-radius:50%; color:#fff5df; font-size:28px; transform:rotate(-12deg); }
-    .orbit::after { content:""; position:absolute; width:11px; height:11px; right:-2px; top:5px; border-radius:50%; background:var(--coral); box-shadow:0 0 0 5px #ff785f2b; }
-    .status { position:relative; z-index:2; display:block; margin:-27px 13px 20px; padding:13px 15px 14px; border:1px solid #cfe4d2; border-radius:18px; background:#f4fbf0; color:#39734a; box-shadow:0 10px 22px #49634a1a; }
-    .status::after { content:""; position:absolute; width:75px; height:75px; right:-26px; top:-32px; border-radius:50%; background:#6aa85617; pointer-events:none; }
-    .status.closed { border-color:#eed3ca; background:#fff4ef; color:var(--closed); }
-    .status.closed::after { background:#d56a5c1b; }
-    .status.loading { border-color:#ead9b4; background:#fff8e9; color:var(--amber); }
-    .status.loading::after { background:#e3af551c; }
-    .status-top { position:relative; z-index:1; display:flex; align-items:center; justify-content:space-between; gap:10px; }
-    .status-kicker { display:flex; align-items:center; gap:7px; font-size:10px; font-weight:950; letter-spacing:.12em; }
-    .status-dot { width:9px; height:9px; border-radius:50%; background:currentColor; box-shadow:0 0 0 5px #6aa8561c; }
-    .status.closed .status-dot { box-shadow:0 0 0 5px #d56a5c1c; }
-    .status-main { position:relative; z-index:1; display:block; margin:7px 0 0; color:var(--ink); font-size:20px; font-weight:950; letter-spacing:-.08em; }
-    .status-detail,.status-time { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
-    .menu-panel { padding:19px 15px 15px; border:1px solid var(--line); border-radius:26px; background:var(--paper); box-shadow:0 12px 28px #53615a10; }
-    .menu-heading { display:flex; align-items:flex-end; justify-content:space-between; gap:12px; margin:0 2px 15px; }
-    .menu-heading p { margin:0 0 5px; color:var(--coral); font-size:9px; font-weight:950; letter-spacing:.2em; }
-    .menu-heading h2 { margin:0; color:var(--deep); font-size:23px; letter-spacing:-.09em; }
-    .count-pill { flex:none; padding:6px 9px; border-radius:999px; color:var(--deep); background:#eaf2dc; font-size:9px; font-weight:900; }
-    .flavor-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
-    .flavor-card { position:relative; min-height:126px; overflow:hidden; padding:15px 13px 13px; border:1px solid #e4e8e2; border-radius:20px; background:#fcfdfa; box-shadow:0 5px 12px #55645c0b; }
-    .flavor-card::before { content:""; position:absolute; width:76px; height:76px; right:-22px; top:-24px; border-radius:50%; background:var(--flavor,#d9b19a); opacity:.3; }
-    .flavor-card::after { content:""; position:absolute; left:0; top:0; width:6px; height:100%; background:var(--flavor,#d9b19a); }
-    .flavor-card.sold { background:#f0f1ee; color:var(--sold); box-shadow:none; }
-    .flavor-card.sold::before { background:#b9beb8; opacity:.28; }
-    .flavor-card.sold::after { background:#b9beb8; }
-    .flavor-name { position:relative; z-index:1; max-width:95px; padding-top:18px; font-size:15px; font-weight:950; line-height:1.18; letter-spacing:-.06em; }
-    .flavor-desc { position:relative; z-index:1; max-width:120px; margin-top:7px; color:var(--muted); font-size:10px; line-height:1.45; }
-    .flavor-card.sold .flavor-desc { color:#9b9f9a; }
-    .badge { position:absolute; z-index:2; top:11px; right:10px; padding:4px 7px; border-radius:999px; color:#727873; background:#dfe2de; font-size:8px; font-weight:900; }
-    .empty { grid-column:1/-1; padding:42px 14px; color:var(--muted); text-align:center; font-size:12px; line-height:1.5; }
-    .empty::before { content:"✦"; display:block; margin-bottom:8px; color:var(--mint); font-size:25px; }
-    .footnote { margin:14px 5px 0; color:var(--muted); font-size:10px; line-height:1.55; text-align:center; }
-    .updated { margin-top:6px; color:#a7afa8; font-size:9px; text-align:center; }
-    @media (max-width:340px) { body { padding:12px 10px 22px; } .masthead { min-height:178px; padding:20px 18px; } .masthead h1 { font-size:30px; } .orbit { right:18px; width:70px; height:70px; } .status { margin-left:8px; margin-right:8px; } .menu-panel { padding-left:11px; padding-right:11px; } .flavor-card { min-height:116px; padding-left:11px; } }
-    @media (prefers-reduced-motion:reduce) { * { scroll-behavior:auto!important; transition:none!important; } }
+    :root{--deep:#173f35;--deep2:#0f2e26;--paper:#f6f5f0;--card:#ffffff;--ink:#181512;--muted:#7a7268;--line:#e8ebe5;--terra:#d96f3d;--terra-soft:#fdf1ea;--green:#39734a;--green-soft:#eef6ec;--closed:#b3261e;--closed-soft:#fdecea;--amber:#a66f1d;--amber-soft:#fdf6e3}
+    *{box-sizing:border-box} html,body{margin:0;min-height:100%;background:var(--paper);color:var(--ink)}
+    body{font-family:ui-sans-serif,-apple-system,BlinkMacSystemFont,"Noto Sans TC","PingFang TC",sans-serif;-webkit-text-size-adjust:100%}
+    [hidden]{display:none!important}
+    .page{width:min(100%,480px);margin:0 auto;padding:0 14px calc(96px + env(safe-area-inset-bottom))}
+    .topbar{margin:0 -14px;padding:calc(14px + env(safe-area-inset-top)) 18px 16px;background:var(--deep);color:#fff;border-radius:0 0 24px 24px}
+    .topbar-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+    .brand{display:flex;align-items:center;gap:10px;min-width:0}
+    .logo{width:40px;height:40px;object-fit:contain;border-radius:12px;background:#fff;padding:3px}
+    .brand-title{margin:0;font-size:16px;font-weight:900;letter-spacing:-.02em}
+    .brand-sub{margin:2px 0 0;color:#cfe0d8;font-size:11px}
+    .sync{display:inline-flex;align-items:center;gap:6px;flex:none;padding:6px 10px;border:1px solid #ffffff33;border-radius:999px;color:#e6efe9;font-size:11px;font-weight:700}
+    .sync i{width:7px;height:7px;border-radius:50%;background:#eda27a}
+    .sync.online i{background:#8fd18a;box-shadow:0 0 0 4px #8fd18a33}.sync.offline i{background:#ff9a8a}
+    .page-h{margin:14px 2px 0;font-size:26px;font-weight:900;letter-spacing:-.04em}
+    .page-h small{display:block;margin-top:4px;color:#cfe0d8;font-size:12px;font-weight:600;letter-spacing:0}
+    .card{margin-top:14px;padding:18px;border:1px solid var(--line);border-radius:20px;background:var(--card);box-shadow:0 8px 22px rgba(24,21,18,.05)}
+    .kicker{margin:0;color:var(--terra);font-size:10px;font-weight:900;letter-spacing:.18em}
+    .cta-bar{position:fixed;left:0;right:0;bottom:0;z-index:5;padding:12px 14px calc(12px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--paper) 32%)}
+    .cta-inner{width:min(100%,452px);margin:0 auto;display:flex;gap:10px}
+    .cta{flex:1;display:flex;align-items:center;justify-content:center;min-height:52px;padding:0 16px;border:0;border-radius:16px;background:var(--terra);color:#fff;font-size:16px;font-weight:900;text-decoration:none;box-shadow:0 10px 22px rgba(217,111,61,.32)}
+    .cta.secondary{flex:.72;background:#fff;color:var(--deep);border:1.5px solid var(--deep);box-shadow:none}
+    .cta:active{transform:scale(.99)}
+    .footnote{margin:16px 6px 0;color:var(--muted);font-size:11px;line-height:1.6;text-align:center}
+    .marker{margin-top:6px;color:#b3aa9e;font-size:10px;text-align:center}
+
+    .status{border-left:6px solid var(--green);background:var(--green-soft)}
+    .status.closed{border-left-color:var(--closed);background:var(--closed-soft)}
+    .status.loading{border-left-color:var(--amber);background:var(--amber-soft)}
+    .status-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
+    .status-kicker{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:900;color:var(--green)}
+    .status.closed .status-kicker{color:var(--closed)}.status.loading .status-kicker{color:var(--amber)}
+    .status-dot{width:9px;height:9px;border-radius:50%;background:currentColor}
+    .status-date{color:var(--muted);font-size:12px;font-weight:700}
+    .status-main{display:block;margin:8px 0 0;font-size:28px;font-weight:900;letter-spacing:-.04em}
+    .status-detail{margin:6px 0 0;color:#4c463f;font-size:14px;line-height:1.55}
+    .status-time{display:inline-flex;margin-top:12px;padding:7px 12px;border-radius:999px;background:#fff;border:1px solid var(--line);font-size:13px;font-weight:800}
+    .menu-head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px}
+    .menu-head h2{margin:5px 0 0;font-size:22px;font-weight:900;letter-spacing:-.03em}
+    .count-pill{flex:none;padding:6px 11px;border-radius:999px;background:var(--terra-soft);color:var(--terra);font-size:12px;font-weight:900}
+    .flavor-list{margin-top:14px;display:flex;flex-direction:column}
+    .flavor-row{display:flex;align-items:center;gap:13px;padding:13px 2px;border-top:1px solid var(--line)}
+    .flavor-row:first-child{border-top:0;padding-top:4px}
+    .scoop{flex:none;width:44px;height:44px;border-radius:50%;background:var(--flavor,#d9b19a);box-shadow:inset -7px -9px 0 rgba(0,0,0,.10),inset 6px 7px 0 rgba(255,255,255,.35)}
+    .flavor-copy{flex:1;min-width:0}
+    .flavor-name{font-size:17px;font-weight:900;letter-spacing:-.02em}
+    .flavor-desc{margin-top:3px;color:var(--muted);font-size:12px;line-height:1.45}
+    .flavor-state{flex:none;padding:5px 10px;border-radius:999px;background:var(--green-soft);color:var(--green);font-size:11px;font-weight:900}
+    .flavor-row.sold{opacity:.55}.flavor-row.sold .scoop{filter:grayscale(.85)}
+    .flavor-row.sold .flavor-state{background:#efede9;color:#8a8378}
+    .empty{padding:30px 12px;color:var(--muted);text-align:center;font-size:14px;line-height:1.6}
+    .empty b{display:block;margin-bottom:4px;color:var(--ink);font-size:16px}
   </style>
 </head>
 <body>
-  <main class="board">
-    <header class="topline">
-      <div class="identity">
-        <img class="logo" src="https://omg-gelato79.pages.dev/logo1.png" alt="OMG! Gelato" onerror="this.style.display='none'" />
-        <div class="identity-copy">
-          <h2 class="identity-title" id="brandTitle">OMG! Gelato</h2>
-          <p class="identity-subtitle" id="brandSubtitle">每日新鮮口味公告</p>
+  <main class="page">
+    <header class="topbar">
+      <div class="topbar-row">
+        <div class="brand">
+          <img class="logo" src="https://omg-gelato79.pages.dev/logo1.png" alt="OMG! Gelato" onerror="this.style.display='none'" />
+          <div><h2 class="brand-title" id="brandTitle">OMG! Gelato</h2><p class="brand-sub" id="brandSubtitle">每日新鮮口味公告</p></div>
         </div>
+        <div class="sync" id="syncBadge"><i id="syncDot"></i><span id="syncText">連線中</span></div>
       </div>
-      <div class="sync"><i class="sync-dot" id="syncDot"></i><span id="syncText">連線中</span></div>
+      <h1 class="page-h">今日口味<small>今天，想來哪一球？</small></h1>
     </header>
 
-    <section class="masthead" aria-label="今日口味主視覺">
-      <p class="masthead-kicker">GELATO DAILY BOARD</p>
-      <h1>今天，<br />想來哪一球？</h1>
-      <p class="masthead-copy">把今天的好心情，交給一球剛剛好的義式冰淇淋。</p>
-      <span class="orbit" aria-hidden="true">✦</span>
-    </section>
-
-    <section class="status loading" id="shopStatus" aria-live="polite">
-      <div class="status-top"><span class="status-kicker"><i class="status-dot"></i>今日營業狀態</span><span class="sync" id="statusDate">—</span></div>
+    <section class="card status loading" id="shopStatus" aria-live="polite">
+      <div class="status-top"><span class="status-kicker"><i class="status-dot"></i>今日營業狀態</span><span class="status-date" id="statusDate">—</span></div>
       <strong class="status-main" id="statusLabel">正在同步狀態</strong>
       <p class="status-detail" id="statusDetail">尚未取得 POS 最新營業設定，請稍候。</p>
       <span class="status-time" id="statusTime">資料同步中</span>
     </section>
 
-    <section class="menu-panel" aria-label="今日口味清單">
-      <div class="menu-heading">
-        <div><p>FLAVORS ON THE COUNTER</p><h2>今日口味</h2></div>
-        <span class="count-pill" id="flavorCount">載入中</span>
-      </div>
-      <div class="flavor-grid" id="flavorGrid"><div class="empty">正在同步今日口味…</div></div>
+    <section class="card" aria-label="今日口味清單">
+      <div class="menu-head"><div><p class="kicker">FLAVORS ON THE COUNTER</p><h2>櫃上口味</h2></div><span class="count-pill" id="flavorCount">載入中</span></div>
+      <div class="flavor-list" id="flavorGrid"><div class="empty">正在同步今日口味…</div></div>
     </section>
 
     <p class="footnote">口味與供應數量依店內現場為準<br />想吃的那一球，遇見就別錯過。</p>
-    <div class="updated" id="updatedAt">最後同步：—</div>
+    <div class="marker"><span id="updatedAt">最後同步：—</span>・2026-12-16 營業時間邏輯調整</div>
   </main>
+  <div class="cta-bar"><div class="cta-inner"><a class="cta" id="orderCta" href="/liff-v2">去點餐</a></div></div>
 
   <script type="module">
     import { initializeApp, getApp, getApps } from 'firebase/app';
@@ -134,7 +118,7 @@
     const colors = { '開心果':'#8CB872', '草莓':'#E8837A', '巧克力':'#8D7A6D', '芒果':'#F5C542', '抹茶':'#89B87C', '香草':'#F5E6D3', '咖啡':'#B5957A', '檸檬':'#F5E56B', '覆盆子':'#E8707A', '百香果':'#F5B84D', '藍莓':'#7A8FC9', '芋頭牛奶':'#C9A8D0', '烏龍茶':'#A09080', '紅茶':'#C4B0A0', '黑金芝麻':'#4A3A30' };
     const rules = window.GelatoBusinessHours;
     const dayNames = { sun:'星期日', mon:'星期一', tue:'星期二', wed:'星期三', thu:'星期四', fri:'星期五', sat:'星期六' };
-    function setSync(state, text) { $('syncDot').className = `sync-dot ${state}`; $('syncText').textContent = text; $('updatedAt').textContent = `最後同步：${new Date().toLocaleTimeString('zh-TW', { hour:'2-digit', minute:'2-digit' })}`; }
+    function setSync(state, text) { $('syncBadge').className = `sync ${state}`; $('syncText').textContent = text; $('updatedAt').textContent = `最後同步：${new Date().toLocaleTimeString('zh-TW', { hour:'2-digit', minute:'2-digit' })}`; }
     function formatToday(dateKey) {
       const p = rules.taipeiParts(new Date(`${dateKey}T12:00:00+08:00`));
       return `${p.month}月${p.day}日 ${dayNames[p.dayKey] || ''}`;
@@ -155,22 +139,31 @@
       const tomorrowText = tomorrowAvailable ? '仍可預約明天取餐' : '明天也沒有可預約時段';
       let label = current.label; let detail = current.detail;
       let time = schedule.open ? `營業時間 ${schedule.start} – ${schedule.end}` : (tomorrowAvailable ? `明日營業 ${tomorrowSchedule.start} – ${tomorrowSchedule.end}` : '近期無可預約時段');
-      if (current.kind === 'weekly-closed') { label = '今日店休'; detail = `目前未營業，${tomorrowText}`; }
-      else if (current.kind === 'special-closed') { label = '臨時店休'; detail = `${schedule.reason || '今日臨時店休'}，${tomorrowText}`; }
-      else if (current.kind === 'closed-for-today') { label = '今日已打烊'; detail = `目前未營業，${tomorrowText}`; }
-      else if (current.kind === 'not-open-yet') { label = '尚未營業'; detail = `目前未營業，今天 ${schedule.start} 開始營業`; }
-      else if (current.kind === 'open-now') { label = schedule.isSpecial ? '特別營業中' : '今日營業中'; detail = `目前營業中，營業至 ${schedule.end}`; }
+      const shopMode = hours.shopMode || (hours.shopClosed ? 'off' : 'auto');
+      const weekly = rules.getDayHours({ ...hours, specialDates: undefined }, todayKey);
+      const nowMinutes = rules.taipeiParts(now).minutes;
+      const endMin = rules.toMinutes(schedule.end || '20:00');
+      const weeklyEndMin = rules.toMinutes(weekly.end || '20:00');
+      const earlyClose = (current.kind === 'open-now' && shopMode === 'off')
+        || (current.kind === 'closed-for-today' && schedule.isSpecial && weekly.open && endMin < weeklyEndMin && nowMinutes < weeklyEndMin);
+      if (current.kind === 'weekly-closed') { label = '門市店休一天'; detail = `預訂系統暫停服務，${tomorrowText}`; }
+      else if (current.kind === 'special-closed') { label = '門市店休一天'; detail = `預訂系統暫停服務${schedule.reason ? `・特殊店休日：${schedule.reason}` : '・特殊店休日'}`; }
+      else if (earlyClose) { label = '門市提前打烊'; detail = `預訂系統暫停服務，${tomorrowText}`; }
+      else if (current.kind === 'closed-for-today') { label = '門市已打烊'; detail = tomorrowText; }
+      else if (current.kind === 'not-open-yet') { label = `門市尚未營業（${schedule.start}-${schedule.end}）`; detail = `今日${schedule.start}開始營業`; }
+      else if (current.kind === 'open-now') { label = `門市營業中（${schedule.start}-${schedule.end}）`; detail = shopMode === 'closed' ? '預訂系統暫停服務' : `營業至 ${schedule.end}`; }
       status.classList.remove('loading'); status.classList.toggle('closed', !isOpen);
+      $('orderCta').textContent = isOpen ? '去點餐' : (tomorrowAvailable ? '預約明天取餐' : '查看點餐頁');
       $('statusDate').textContent = formatToday(todayKey); $('statusLabel').textContent = label;
       $('statusDetail').textContent = detail; $('statusTime').textContent = time;
     }
     function renderFlavors(data) {
       const items = Object.values(data || {}).filter(item => item?.name).sort((a, b) => Number(a.sortOrder || 0) - Number(b.sortOrder || 0));
       $('flavorCount').textContent = items.length ? `${items.length} 種口味` : '尚未公布';
-      if (!items.length) { $('flavorGrid').innerHTML = '<div class="empty">今日口味還沒公布</div>'; return; }
+      if (!items.length) { $('flavorGrid').innerHTML = '<div class="empty"><b>今日口味還沒公布</b>公布後會即時出現在這裡</div>'; return; }
       $('flavorGrid').innerHTML = items.map(item => {
         const sold = item.soldOut === true;
-        return `<article class="flavor-card${sold ? ' sold' : ''}" style="--flavor:${colors[item.name] || '#b98262'}"><div class="flavor-name">${escapeHtml(item.name)}</div>${item.desc ? `<div class="flavor-desc">${escapeHtml(item.desc)}</div>` : ''}${sold ? '<span class="badge">售完</span>' : ''}</article>`;
+        return `<article class="flavor-row${sold ? ' sold' : ''}" style="--flavor:${colors[item.name] || '#b98262'}"><span class="scoop" aria-hidden="true"></span><div class="flavor-copy"><div class="flavor-name">${escapeHtml(item.name)}</div>${item.desc ? `<div class="flavor-desc">${escapeHtml(item.desc)}</div>` : ''}</div><span class="flavor-state">${sold ? '售完' : '供應中'}</span></article>`;
       }).join('');
     }
     onValue(ref(db, 'todayFlavors'), snap => { renderFlavors(snap.val()); setSync('online', '即時同步'); }, () => { $('flavorGrid').innerHTML = '<div class="empty">目前無法同步，請稍後再試</div>'; setSync('offline', '同步中斷'); });
