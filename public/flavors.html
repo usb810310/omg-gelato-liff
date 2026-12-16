@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#173f35" />
-  <title>OMG! Gelato｜今日口味</title>
+  <title>OMG! Gelato｜每日冰淇淋查看口味</title>
   <script type="importmap">
     {
       "imports": {
@@ -20,17 +20,14 @@
     body{font-family:ui-sans-serif,-apple-system,BlinkMacSystemFont,"Noto Sans TC","PingFang TC",sans-serif;-webkit-text-size-adjust:100%}
     [hidden]{display:none!important}
     .page{width:min(100%,480px);margin:0 auto;padding:0 14px calc(96px + env(safe-area-inset-bottom))}
-    .topbar{margin:0 -14px;padding:calc(14px + env(safe-area-inset-top)) 18px 16px;background:var(--deep);color:#fff;border-radius:0 0 24px 24px}
+    .topbar{margin:0 -14px;padding:calc(9px + env(safe-area-inset-top)) 18px 9px;background:var(--deep);color:#fff;border-radius:0 0 18px 18px}
     .topbar-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
     .brand{display:flex;align-items:center;gap:10px;min-width:0}
-    .logo{width:40px;height:40px;object-fit:contain;border-radius:12px;background:#fff;padding:3px}
-    .brand-title{margin:0;font-size:16px;font-weight:900;letter-spacing:-.02em}
+    .logo{width:32px;height:32px;object-fit:contain;border-radius:12px;background:#fff;padding:3px}
+    .brand-title{margin:0;font-size:15px;font-weight:900;letter-spacing:-.02em}
     .brand-sub{margin:2px 0 0;color:#cfe0d8;font-size:11px}
-    .sync{display:inline-flex;align-items:center;gap:6px;flex:none;padding:6px 10px;border:1px solid #ffffff33;border-radius:999px;color:#e6efe9;font-size:11px;font-weight:700}
-    .sync i{width:7px;height:7px;border-radius:50%;background:#eda27a}
-    .sync.online i{background:#8fd18a;box-shadow:0 0 0 4px #8fd18a33}.sync.offline i{background:#ff9a8a}
-    .page-h{margin:14px 2px 0;font-size:26px;font-weight:900;letter-spacing:-.04em}
-    .page-h small{display:block;margin-top:4px;color:#cfe0d8;font-size:12px;font-weight:600;letter-spacing:0}
+    .page-h{margin:16px 2px 0;font-size:24px;font-weight:900;letter-spacing:-.04em;color:var(--ink)}
+    .page-h small{display:block;margin-top:4px;color:var(--muted);font-size:12px;font-weight:600;letter-spacing:0}
     .card{margin-top:14px;padding:18px;border:1px solid var(--line);border-radius:20px;background:var(--card);box-shadow:0 8px 22px rgba(24,21,18,.05)}
     .kicker{margin:0;color:var(--terra);font-size:10px;font-weight:900;letter-spacing:.18em}
     .cta-bar{position:fixed;left:0;right:0;bottom:0;z-index:5;padding:12px 14px calc(12px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--paper) 32%)}
@@ -77,25 +74,24 @@
           <img class="logo" src="https://omg-gelato79.pages.dev/logo1.png" alt="OMG! Gelato" onerror="this.style.display='none'" />
           <div><h2 class="brand-title" id="brandTitle">OMG! Gelato</h2><p class="brand-sub" id="brandSubtitle">每日新鮮口味公告</p></div>
         </div>
-        <div class="sync" id="syncBadge"><i id="syncDot"></i><span id="syncText">連線中</span></div>
       </div>
-      <h1 class="page-h">今日口味<small>今天，想來哪一球？</small></h1>
     </header>
+    <h1 class="page-h">每日冰淇淋查看口味</h1>
 
     <section class="card status loading" id="shopStatus" aria-live="polite">
       <div class="status-top"><span class="status-kicker"><i class="status-dot"></i>今日營業狀態</span><span class="status-date" id="statusDate">—</span></div>
-      <strong class="status-main" id="statusLabel">正在同步狀態</strong>
+      <strong class="status-main" id="statusLabel">正在確認狀態</strong>
       <p class="status-detail" id="statusDetail">尚未取得 POS 最新營業設定，請稍候。</p>
-      <span class="status-time" id="statusTime">資料同步中</span>
+      <span class="status-time" id="statusTime">確認中</span>
     </section>
 
     <section class="card" aria-label="今日口味清單">
       <div class="menu-head"><div><p class="kicker">FLAVORS ON THE COUNTER</p><h2>櫃上口味</h2></div><span class="count-pill" id="flavorCount">載入中</span></div>
-      <div class="flavor-list" id="flavorGrid"><div class="empty">正在同步今日口味…</div></div>
+      <div class="flavor-list" id="flavorGrid"><div class="empty">正在載入今日口味…</div></div>
     </section>
 
     <p class="footnote">口味與供應數量依店內現場為準<br />想吃的那一球，遇見就別錯過。</p>
-    <div class="marker"><span id="updatedAt">最後同步：—</span>・2026-12-16 營業時間邏輯調整</div>
+    <div class="marker">Preview 2026-12-16 綠色減半・每日冰淇淋查看口味</div>
   </main>
   <div class="cta-bar"><div class="cta-inner"><a class="cta" id="orderCta" href="/liff-v2">去點餐</a></div></div>
 
@@ -118,7 +114,6 @@
     const colors = { '開心果':'#8CB872', '草莓':'#E8837A', '巧克力':'#8D7A6D', '芒果':'#F5C542', '抹茶':'#89B87C', '香草':'#F5E6D3', '咖啡':'#B5957A', '檸檬':'#F5E56B', '覆盆子':'#E8707A', '百香果':'#F5B84D', '藍莓':'#7A8FC9', '芋頭牛奶':'#C9A8D0', '烏龍茶':'#A09080', '紅茶':'#C4B0A0', '黑金芝麻':'#4A3A30' };
     const rules = window.GelatoBusinessHours;
     const dayNames = { sun:'星期日', mon:'星期一', tue:'星期二', wed:'星期三', thu:'星期四', fri:'星期五', sat:'星期六' };
-    function setSync(state, text) { $('syncBadge').className = `sync ${state}`; $('syncText').textContent = text; $('updatedAt').textContent = `最後同步：${new Date().toLocaleTimeString('zh-TW', { hour:'2-digit', minute:'2-digit' })}`; }
     function formatToday(dateKey) {
       const p = rules.taipeiParts(new Date(`${dateKey}T12:00:00+08:00`));
       return `${p.month}月${p.day}日 ${dayNames[p.dayKey] || ''}`;
@@ -127,8 +122,8 @@
       const status = $('shopStatus');
       if (!rules || !hours) {
         status.classList.remove('closed'); status.classList.add('loading');
-        $('statusDate').textContent = '同步中'; $('statusLabel').textContent = '正在同步狀態';
-        $('statusDetail').textContent = '尚未取得 POS 最新營業設定，請稍候。'; $('statusTime').textContent = '資料同步中';
+        $('statusDate').textContent = '確認中'; $('statusLabel').textContent = '正在確認狀態';
+        $('statusDetail').textContent = '尚未取得 POS 最新營業設定，請稍候。'; $('statusTime').textContent = '確認中';
         return;
       }
       const now = new Date();
@@ -160,13 +155,13 @@
     function renderFlavors(data) {
       const items = Object.values(data || {}).filter(item => item?.name).sort((a, b) => Number(a.sortOrder || 0) - Number(b.sortOrder || 0));
       $('flavorCount').textContent = items.length ? `${items.length} 種口味` : '尚未公布';
-      if (!items.length) { $('flavorGrid').innerHTML = '<div class="empty"><b>今日口味還沒公布</b>公布後會即時出現在這裡</div>'; return; }
+      if (!items.length) { $('flavorGrid').innerHTML = '<div class="empty"><b>今日口味還沒公布</b>公布後會出現在這裡</div>'; return; }
       $('flavorGrid').innerHTML = items.map(item => {
         const sold = item.soldOut === true;
         return `<article class="flavor-row${sold ? ' sold' : ''}" style="--flavor:${colors[item.name] || '#b98262'}"><span class="scoop" aria-hidden="true"></span><div class="flavor-copy"><div class="flavor-name">${escapeHtml(item.name)}</div>${item.desc ? `<div class="flavor-desc">${escapeHtml(item.desc)}</div>` : ''}</div><span class="flavor-state">${sold ? '售完' : '供應中'}</span></article>`;
       }).join('');
     }
-    onValue(ref(db, 'todayFlavors'), snap => { renderFlavors(snap.val()); setSync('online', '即時同步'); }, () => { $('flavorGrid').innerHTML = '<div class="empty">目前無法同步，請稍後再試</div>'; setSync('offline', '同步中斷'); });
+    onValue(ref(db, 'todayFlavors'), snap => { renderFlavors(snap.val()); }, () => { $('flavorGrid').innerHTML = '<div class="empty">目前無法載入，請稍後再試</div>'; });
     onValue(ref(db, 'businessHours'), snap => { window.__businessHours = snap.val() || {}; updateStatus(window.__businessHours); }, () => updateStatus(null));
     onValue(ref(db, 'siteConfig'), snap => { const value = snap.val(); if (!value) return; $('brandTitle').textContent = value.brand?.mainTitle || 'OMG! Gelato'; $('brandSubtitle').textContent = '每日新鮮口味公告'; });
     setInterval(() => updateStatus(window.__businessHours || null), 30000);
