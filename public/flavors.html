@@ -35,20 +35,20 @@
     .cta{flex:1;display:flex;align-items:center;justify-content:center;min-height:52px;padding:0 16px;border:0;border-radius:16px;background:var(--terra);color:#fff;font-size:16px;font-weight:900;text-decoration:none;box-shadow:0 10px 22px rgba(217,111,61,.32)}
     .cta.secondary{flex:.72;background:#fff;color:var(--deep);border:1.5px solid var(--deep);box-shadow:none}
     .cta:active{transform:scale(.99)}
+    .cta.disabled{background:#cfc9bd;box-shadow:none;pointer-events:none}
+    .nowrap{white-space:nowrap}
     .footnote{margin:16px 6px 0;color:var(--muted);font-size:11px;line-height:1.6;text-align:center}
-    .marker{margin-top:6px;color:#b3aa9e;font-size:10px;text-align:center}
 
     .status{border-left:6px solid var(--green);background:var(--green-soft)}
     .status.closed{border-left-color:var(--closed);background:var(--closed-soft)}
-    .status.loading{border-left-color:var(--amber);background:var(--amber-soft)}
+    .status.loading,.status.paused{border-left-color:var(--amber);background:var(--amber-soft)}
     .status-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
     .status-kicker{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:900;color:var(--green)}
-    .status.closed .status-kicker{color:var(--closed)}.status.loading .status-kicker{color:var(--amber)}
+    .status.closed .status-kicker{color:var(--closed)}.status.loading .status-kicker,.status.paused .status-kicker{color:var(--amber)}
     .status-dot{width:9px;height:9px;border-radius:50%;background:currentColor}
     .status-date{color:var(--muted);font-size:12px;font-weight:700}
-    .status-main{display:block;margin:8px 0 0;font-size:28px;font-weight:900;letter-spacing:-.04em}
+    .status-main{display:block;margin:8px 0 0;font-size:clamp(22px,6.5vw,28px);font-weight:900;letter-spacing:-.04em;white-space:nowrap}
     .status-detail{margin:6px 0 0;color:#4c463f;font-size:14px;line-height:1.55}
-    .status-time{display:inline-flex;margin-top:12px;padding:7px 12px;border-radius:999px;background:#fff;border:1px solid var(--line);font-size:13px;font-weight:800}
     .menu-head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px}
     .menu-head h2{margin:5px 0 0;font-size:22px;font-weight:900;letter-spacing:-.03em}
     .count-pill{flex:none;padding:6px 11px;border-radius:999px;background:var(--terra-soft);color:var(--terra);font-size:12px;font-weight:900}
@@ -62,6 +62,7 @@
     .flavor-state{flex:none;padding:5px 10px;border-radius:999px;background:var(--green-soft);color:var(--green);font-size:11px;font-weight:900}
     .flavor-row.sold{opacity:.55}.flavor-row.sold .scoop{filter:grayscale(.85)}
     .flavor-row.sold .flavor-state{background:#efede9;color:#8a8378}
+    .flavor-state.neutral{background:#efede9;color:#6b6459}
     .empty{padding:30px 12px;color:var(--muted);text-align:center;font-size:14px;line-height:1.6}
     .empty b{display:block;margin-bottom:4px;color:var(--ink);font-size:16px}
   </style>
@@ -80,9 +81,8 @@
 
     <section class="card status loading" id="shopStatus" aria-live="polite">
       <div class="status-top"><span class="status-kicker"><i class="status-dot"></i>今日營業狀態</span><span class="status-date" id="statusDate">—</span></div>
-      <strong class="status-main" id="statusLabel">正在確認狀態</strong>
-      <p class="status-detail" id="statusDetail">尚未取得 POS 最新營業設定，請稍候。</p>
-      <span class="status-time" id="statusTime">確認中</span>
+      <strong class="status-main" id="statusLabel">載入中…</strong>
+      <p class="status-detail" id="statusDetail" hidden></p>
     </section>
 
     <section class="card" aria-label="今日口味清單">
@@ -91,9 +91,8 @@
     </section>
 
     <p class="footnote">口味與供應數量依店內現場為準<br />想吃的那一球，遇見就別錯過。</p>
-    <div class="marker">Preview 2026-12-16 綠色減半・每日冰淇淋查看口味</div>
   </main>
-  <div class="cta-bar"><div class="cta-inner"><a class="cta" id="orderCta" href="/liff-v2">去點餐</a></div></div>
+  <div class="cta-bar"><div class="cta-inner"><a class="cta disabled" id="orderCta" aria-disabled="true">載入中…</a></div></div>
 
   <script type="module">
     import { initializeApp, getApp, getApps } from 'firebase/app';
@@ -113,44 +112,207 @@
     const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
     const colors = { '開心果':'#8CB872', '草莓':'#E8837A', '巧克力':'#8D7A6D', '芒果':'#F5C542', '抹茶':'#89B87C', '香草':'#F5E6D3', '咖啡':'#B5957A', '檸檬':'#F5E56B', '覆盆子':'#E8707A', '百香果':'#F5B84D', '藍莓':'#7A8FC9', '芋頭牛奶':'#C9A8D0', '烏龍茶':'#A09080', '紅茶':'#C4B0A0', '黑金芝麻':'#4A3A30' };
     const rules = window.GelatoBusinessHours;
+    /* STATUS-LOGIC-START（口味頁與營業頁共用同一份，改一邊必須同步另一邊） */
+    const shortDayNames = { sun:'日', mon:'一', tue:'二', wed:'三', thu:'四', fri:'五', sat:'六' };
+    function shortDateLine(dateKey) {
+      const p = rules.taipeiParts(new Date(`${dateKey}T12:00:00+08:00`));
+      return `${p.month}月${p.day}日（${shortDayNames[p.dayKey]}）`;
+    }
+    function findUpcomingClosureAnnouncements(items, todayKey, now) {
+      const candidates = (items || []).flatMap((item) => {
+        if (!item || typeof item !== 'object' || item.active === false) return [];
+        const analysis = rules.analyzeClosureAnnouncement(item.title, item.content, now);
+        if (!analysis.matched) return [];
+        const matchedDate = analysis.dates.filter((dateKey) => dateKey >= todayKey).sort()[0];
+        return matchedDate ? [{ ...item, closureDates: analysis.dates, matchedDate, closureText: analysis.text }] : [];
+      });
+      candidates.sort((a, b) => a.matchedDate.localeCompare(b.matchedDate) || (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
+      return candidates;
+    }
+    function nextOpeningInfo(hours, now, announcedClosures, excludeToday) {
+      const announcedClosedDates = new Set((announcedClosures || []).flatMap((item) => item.closureDates || []));
+      const shopMode = (hours && (hours.shopMode || (hours.shopClosed ? 'off' : 'auto'))) || 'auto';
+      for (let offset = excludeToday ? 1 : 0; offset <= 21; offset += 1) {
+        const dateKey = rules.getTaipeiDateKey(now, offset);
+        const dateStatus = rules.statusForDate(hours, dateKey, now);
+        const hasSpecialOverride = rules.getDayHours(hours, dateKey).isSpecial;
+        if ((announcedClosedDates.has(dateKey) && !hasSpecialOverride) || !dateStatus.hours.open) continue;
+        if (offset === 0 && dateStatus.kind === 'closed-for-today') continue;
+        if (offset === 0 && (shopMode === 'off' || shopMode === 'closed')) continue;
+        return { dateKey, start: dateStatus.hours.start, end: dateStatus.hours.end, offset, kind: dateStatus.kind };
+      }
+      return null;
+    }
+    function nextOpeningLines(info) {
+      if (!info) return ['下次營業時間尚未排定'];
+      return [`下次營業：${shortDateLine(info.dateKey)}`, `${info.start}–${info.end}`];
+    }
+    function flavorTag(isOpen, soldOut) {
+      if (!isOpen) return '今日口味';
+      return soldOut ? '已售完' : '供應中';
+    }
+    // 七狀態統一文案表（2026-12-17 店主拍板：未開店可預訂今日取餐）
+    function computeShopState(hours, now, options) {
+      const opts = options || {};
+      const viewHoursHref = opts.viewHoursHref || '/status.html';
+      if (!rules || !hours) {
+        return { key:'loading', title:'載入中…', detailLines:[], ctaText:'載入中…', ctaHref:'', ctaDisabled:true, isOpen:false };
+      }
+      const todayKey = rules.getTaipeiDateKey(now);
+      const tomorrowKey = rules.getTaipeiDateKey(now, 1);
+      const sched = rules.getDayHours(hours, todayKey);
+      const tomorrowSched = rules.getDayHours(hours, tomorrowKey);
+      const weekly = rules.getDayHours({ ...hours, specialDates: undefined }, todayKey);
+      const shopMode = hours.shopMode || (hours.shopClosed ? 'off' : 'auto');
+      const nowMinutes = rules.taipeiParts(now).minutes;
+      const startMin = rules.toMinutes(sched.start || '13:00');
+      const endMin = rules.toMinutes(sched.end || '20:00');
+      const weeklyEndMin = rules.toMinutes(weekly.end || '20:00');
+      const withinHours = Boolean(sched.open) && nowMinutes >= startMin && nowMinutes < endMin;
+      const pastEnd = Boolean(sched.open) && nowMinutes >= endMin;
+      const announcedClosed = Boolean(opts.todayNotice) && !(sched.isSpecial && !sched.open);
+      const specialClosed = Boolean(sched.isSpecial && !sched.open) || announcedClosed;
+      const weeklyClosed = !sched.open && !specialClosed;
+      const earlyClose = (withinHours && shopMode === 'off')
+        || (pastEnd && sched.isSpecial && weekly.open && endMin < weeklyEndMin && nowMinutes < weeklyEndMin);
+      const forcedOpen = shopMode === 'open' && Boolean(sched.open) && !specialClosed;
+      const paused = shopMode === 'closed' && Boolean(sched.open) && !specialClosed && !pastEnd;
+      const tomorrowAvailable = Boolean(tomorrowSched.open) && !opts.tomorrowNotice;
+      const reason = String(sched.reason || (announcedClosed ? (opts.todayNotice.content || opts.todayNotice.title || '') : '') || '').trim();
+      const closedForToday = (title) => tomorrowAvailable
+        ? { key:'closed-for-today', title, detailLines:[`明日${tomorrowSched.start}開始營業`], ctaText:'預訂明日取餐', ctaHref:'/liff-v2', ctaDisabled:false, isOpen:false }
+        : { key:'closed-for-today', title, detailLines:nextOpeningLines(nextOpeningInfo(hours, now, opts.announcedClosures, true)), ctaText:'查看下次營業時間', ctaHref:viewHoursHref, ctaDisabled:false, isOpen:false };
+      if (specialClosed) {
+        return { key:'special-closed', title:'今日臨時店休', detailLines:reason ? [reason] : [], ctaText:'查看營業時間', ctaHref:viewHoursHref, ctaDisabled:false, isOpen:false };
+      }
+      if (weeklyClosed) {
+        return { key:'weekly-closed', title:'今日公休', detailLines:nextOpeningLines(nextOpeningInfo(hours, now, opts.announcedClosures, true)), ctaText:'查看下次營業時間', ctaHref:viewHoursHref, ctaDisabled:false, isOpen:false };
+      }
+      if (paused) {
+        const pauseReason = String(hours.pauseReason || '').trim();
+        return { key:'paused', title:'暫停接單中', detailLines:pauseReason ? [pauseReason] : [], ctaText:'查看營業時間', ctaHref:viewHoursHref, ctaDisabled:false, isOpen:false };
+      }
+      if (shopMode === 'off' && !pastEnd) {
+        if (earlyClose) return closedForToday('今日提前打烊');
+        const offReason = String(hours.reason || '').trim();
+        return { key:'special-closed', title:'今日臨時店休', detailLines:offReason ? [offReason] : [], ctaText:'查看營業時間', ctaHref:viewHoursHref, ctaDisabled:false, isOpen:false };
+      }
+      if (earlyClose) return closedForToday('今日提前打烊');
+      if (withinHours || forcedOpen) {
+        return { key:'open', title:'營業中', detailLines:[`今日 ${sched.start}–${sched.end}`], ctaText:'去點餐', ctaHref:'/liff-v2', ctaDisabled:false, isOpen:true };
+      }
+      if (pastEnd) return closedForToday('今日已打烊');
+      return { key:'not-open-yet', title:`今日${sched.start}開始營業`, detailLines:[`可先預訂，${sched.start}後取餐`], ctaText:'預訂今日取餐', ctaHref:'/liff-v2', ctaDisabled:false, isOpen:false };
+    }
+    // 公告實際欄位只有 title/content/timestamp/active，沒有日期欄位；
+    // 日期寫在文字裡（如「12月16日店休」），rules 的解析會丟掉過去日期，
+    // 所以這裡自己解析（含過去日期）判斷過期。無日期公告保守不下架。
+    function parseAnnouncementDateKeys(item, now) {
+      const text = `${(item && item.title) || ''} ${(item && item.content) || ''}`;
+      const nowParts = rules.taipeiParts(now);
+      const todayKey = rules.getTaipeiDateKey(now);
+      const dateRegex = /(^|[^\d])(?:(20\d{2})\s*[/.年-]\s*(\d{1,2})\s*[/.月-]\s*(\d{1,2})\s*日?|([0-9]{1,2})\s*月\s*([0-9]{1,2})\s*日?|([0-9]{1,2})\s*[/.]\s*([0-9]{1,2})|([0-9]{1,2})\s*-\s*([0-9]{1,2}))/g;
+      const keys = [];
+      let match;
+      while ((match = dateRegex.exec(text))) {
+        let year = null, month, day;
+        if (match[2]) { year = Number(match[2]); month = Number(match[3]); day = Number(match[4]); }
+        else if (match[5]) { month = Number(match[5]); day = Number(match[6]); }
+        else if (match[7]) { month = Number(match[7]); day = Number(match[8]); }
+        else { month = Number(match[9]); day = Number(match[10]); }
+        if (month < 1 || month > 12 || day < 1 || day > 31) continue;
+        let actualYear = year == null ? nowParts.year : year;
+        const pad = (v) => String(v).padStart(2, '0');
+        let key = `${actualYear}-${pad(month)}-${pad(day)}`;
+        if (year == null && key < todayKey && nowParts.month - month >= 6) {
+          actualYear += 1;
+          key = `${actualYear}-${pad(month)}-${pad(day)}`;
+        }
+        const check = new Date(Date.UTC(actualYear, month - 1, day, 12));
+        if (check.getUTCFullYear() !== actualYear || check.getUTCMonth() + 1 !== month || check.getUTCDate() !== day) continue;
+        if (!keys.includes(key)) keys.push(key);
+      }
+      return keys;
+    }
+    function isAnnouncementExpired(item, todayKey, now) {
+      if (!item || typeof item !== 'object') return false;
+      const explicit = item.expiresAt ?? item.validUntil ?? item.expiryDate;
+      if (explicit != null && explicit !== '') {
+        let expiryKey = null;
+        if (typeof explicit === 'number' && Number.isFinite(explicit)) expiryKey = rules.getTaipeiDateKey(new Date(explicit));
+        else if (/^\d{4}-\d{2}-\d{2}/.test(String(explicit))) expiryKey = String(explicit).slice(0, 10);
+        else {
+          const parsed = new Date(explicit);
+          if (!Number.isNaN(parsed.getTime())) expiryKey = rules.getTaipeiDateKey(parsed);
+        }
+        if (expiryKey) return expiryKey < todayKey;
+      }
+      const text = `${item.title || ''} ${item.content || ''}`;
+      if (/取消|撤銷|不店休|不是店休|非店休|恢復營業|恢復正常|照常營業|正常營業|如常營業/.test(text)) return false;
+      if (!/店休|公休|休息|休假|不營業|歇業|停止營業|暫停營業/.test(text)) return false;
+      const dates = parseAnnouncementDateKeys(item, now);
+      if (!dates.length) return false;
+      return dates.every((dateKey) => dateKey < todayKey);
+    }
+    /* STATUS-LOGIC-END */
     const dayNames = { sun:'星期日', mon:'星期一', tue:'星期二', wed:'星期三', thu:'星期四', fri:'星期五', sat:'星期六' };
+    let businessHours = null;
+    let hoursLoaded = false;
+    let hoursFailed = false;
+    let announcements = [];
+    let announcementsLoaded = false;
+    let announcementsFailed = false;
+    let lastFlavorData = null;
+    let shopIsOpen = false;
     function formatToday(dateKey) {
       const p = rules.taipeiParts(new Date(`${dateKey}T12:00:00+08:00`));
       return `${p.month}月${p.day}日 ${dayNames[p.dayKey] || ''}`;
     }
-    function updateStatus(hours) {
+    function renderDetailLines(element, lines) {
+      element.hidden = !lines.length;
+      element.innerHTML = lines.map((line) => escapeHtml(line).replace(/(\d{1,2}:\d{2}–\d{1,2}:\d{2})/g, '<span class="nowrap">$1</span>')).join('<br />');
+    }
+    function setCta(state) {
+      const cta = $('orderCta');
+      cta.textContent = state.ctaText;
+      cta.classList.toggle('disabled', state.ctaDisabled);
+      if (state.ctaDisabled) { cta.removeAttribute('href'); cta.setAttribute('aria-disabled', 'true'); }
+      else { cta.href = state.ctaHref; cta.removeAttribute('aria-disabled'); }
+    }
+    function updateStatus() {
       const status = $('shopStatus');
-      if (!rules || !hours) {
-        status.classList.remove('closed'); status.classList.add('loading');
-        $('statusDate').textContent = '確認中'; $('statusLabel').textContent = '正在確認狀態';
-        $('statusDetail').textContent = '尚未取得 POS 最新營業設定，請稍候。'; $('statusTime').textContent = '確認中';
+      const settled = (hoursLoaded || hoursFailed) && (announcementsLoaded || announcementsFailed);
+      if (!rules || !settled) {
+        status.className = 'card status loading';
+        $('statusDate').textContent = '—';
+        $('statusLabel').textContent = '載入中…';
+        renderDetailLines($('statusDetail'), []);
+        setCta(computeShopState(null, new Date()));
+        return;
+      }
+      if (hoursFailed || !businessHours) {
+        status.className = 'card status closed';
+        $('statusDate').textContent = '—';
+        $('statusLabel').textContent = '營業狀態無法確認';
+        renderDetailLines($('statusDetail'), ['請稍後重新整理再查看。']);
+        setCta({ ctaText:'暫時無法確認', ctaHref:'', ctaDisabled:true });
         return;
       }
       const now = new Date();
-      const todayKey = rules.getTaipeiDateKey(now); const tomorrowKey = rules.getTaipeiDateKey(now, 1);
-      const current = rules.statusForDate(hours, todayKey, now); const tomorrow = rules.statusForDate(hours, tomorrowKey, now);
-      const schedule = current.hours || {}; const tomorrowSchedule = tomorrow.hours || {};
-      const isOpen = current.kind === 'open-now'; const tomorrowAvailable = tomorrowSchedule.open === true;
-      const tomorrowText = tomorrowAvailable ? '仍可預約明天取餐' : '明天也沒有可預約時段';
-      let label = current.label; let detail = current.detail;
-      let time = schedule.open ? `營業時間 ${schedule.start} – ${schedule.end}` : (tomorrowAvailable ? `明日營業 ${tomorrowSchedule.start} – ${tomorrowSchedule.end}` : '近期無可預約時段');
-      const shopMode = hours.shopMode || (hours.shopClosed ? 'off' : 'auto');
-      const weekly = rules.getDayHours({ ...hours, specialDates: undefined }, todayKey);
-      const nowMinutes = rules.taipeiParts(now).minutes;
-      const endMin = rules.toMinutes(schedule.end || '20:00');
-      const weeklyEndMin = rules.toMinutes(weekly.end || '20:00');
-      const earlyClose = (current.kind === 'open-now' && shopMode === 'off')
-        || (current.kind === 'closed-for-today' && schedule.isSpecial && weekly.open && endMin < weeklyEndMin && nowMinutes < weeklyEndMin);
-      if (current.kind === 'weekly-closed') { label = '門市店休一天'; detail = `預訂系統暫停服務，${tomorrowText}`; }
-      else if (current.kind === 'special-closed') { label = '門市店休一天'; detail = `預訂系統暫停服務${schedule.reason ? `・特殊店休日：${schedule.reason}` : '・特殊店休日'}`; }
-      else if (earlyClose) { label = '門市提前打烊'; detail = `預訂系統暫停服務，${tomorrowText}`; }
-      else if (current.kind === 'closed-for-today') { label = '門市已打烊'; detail = tomorrowText; }
-      else if (current.kind === 'not-open-yet') { label = `門市尚未營業（${schedule.start}-${schedule.end}）`; detail = `今日${schedule.start}開始營業`; }
-      else if (current.kind === 'open-now') { label = `門市營業中（${schedule.start}-${schedule.end}）`; detail = shopMode === 'closed' ? '預訂系統暫停服務' : `營業至 ${schedule.end}`; }
-      status.classList.remove('loading'); status.classList.toggle('closed', !isOpen);
-      $('orderCta').textContent = isOpen ? '去點餐' : (tomorrowAvailable ? '預約明天取餐' : '查看點餐頁');
-      $('statusDate').textContent = formatToday(todayKey); $('statusLabel').textContent = label;
-      $('statusDetail').textContent = detail; $('statusTime').textContent = time;
+      const todayKey = rules.getTaipeiDateKey(now);
+      const tomorrowKey = rules.getTaipeiDateKey(now, 1);
+      const liveAnnouncements = announcements.filter((item) => !isAnnouncementExpired(item, todayKey, now));
+      const todayNotice = rules.findClosureAnnouncement(liveAnnouncements, [todayKey], now);
+      const tomorrowNotice = rules.findClosureAnnouncement(liveAnnouncements, [tomorrowKey], now);
+      const announcedClosures = findUpcomingClosureAnnouncements(liveAnnouncements, todayKey, now);
+      const state = computeShopState(businessHours, now, { todayNotice, tomorrowNotice, announcedClosures, viewHoursHref:'/status.html' });
+      shopIsOpen = state.isOpen;
+      status.className = `card status ${state.key === 'paused' ? 'paused' : (state.key === 'open' || state.key === 'not-open-yet') ? '' : 'closed'}`.trim();
+      $('statusDate').textContent = formatToday(todayKey);
+      $('statusLabel').textContent = state.title;
+      renderDetailLines($('statusDetail'), state.detailLines);
+      setCta(state);
+      if (lastFlavorData !== null) renderFlavors(lastFlavorData);
     }
     function renderFlavors(data) {
       const items = Object.values(data || {}).filter(item => item?.name).sort((a, b) => Number(a.sortOrder || 0) - Number(b.sortOrder || 0));
@@ -158,13 +320,22 @@
       if (!items.length) { $('flavorGrid').innerHTML = '<div class="empty"><b>今日口味還沒公布</b>公布後會出現在這裡</div>'; return; }
       $('flavorGrid').innerHTML = items.map(item => {
         const sold = item.soldOut === true;
-        return `<article class="flavor-row${sold ? ' sold' : ''}" style="--flavor:${colors[item.name] || '#b98262'}"><span class="scoop" aria-hidden="true"></span><div class="flavor-copy"><div class="flavor-name">${escapeHtml(item.name)}</div>${item.desc ? `<div class="flavor-desc">${escapeHtml(item.desc)}</div>` : ''}</div><span class="flavor-state">${sold ? '售完' : '供應中'}</span></article>`;
+        const showSold = shopIsOpen && sold;
+        return `<article class="flavor-row${showSold ? ' sold' : ''}" style="--flavor:${colors[item.name] || '#b98262'}"><span class="scoop" aria-hidden="true"></span><div class="flavor-copy"><div class="flavor-name">${escapeHtml(item.name)}</div>${item.desc ? `<div class="flavor-desc">${escapeHtml(item.desc)}</div>` : ''}</div><span class="flavor-state${shopIsOpen ? '' : ' neutral'}">${flavorTag(shopIsOpen, sold)}</span></article>`;
       }).join('');
     }
-    onValue(ref(db, 'todayFlavors'), snap => { renderFlavors(snap.val()); }, () => { $('flavorGrid').innerHTML = '<div class="empty">目前無法載入，請稍後再試</div>'; });
-    onValue(ref(db, 'businessHours'), snap => { window.__businessHours = snap.val() || {}; updateStatus(window.__businessHours); }, () => updateStatus(null));
+    onValue(ref(db, 'todayFlavors'), snap => { lastFlavorData = snap.val(); renderFlavors(lastFlavorData); }, () => { $('flavorGrid').innerHTML = '<div class="empty">目前無法載入，請稍後再試</div>'; });
+    onValue(ref(db, 'businessHours'), snap => { businessHours = snap.val() || {}; hoursLoaded = true; hoursFailed = false; updateStatus(); }, () => { hoursFailed = true; updateStatus(); });
+    onValue(ref(db, 'announcements'), snap => {
+      announcements = Object.entries(snap.val() || {})
+        .filter(([, item]) => item && typeof item === 'object' && item.active !== false)
+        .map(([id, item]) => ({ ...item, id }))
+        .sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
+      announcementsLoaded = true; announcementsFailed = false; updateStatus();
+    }, () => { announcementsFailed = true; updateStatus(); });
     onValue(ref(db, 'siteConfig'), snap => { const value = snap.val(); if (!value) return; $('brandTitle').textContent = value.brand?.mainTitle || 'OMG! Gelato'; $('brandSubtitle').textContent = '每日新鮮口味公告'; });
-    setInterval(() => updateStatus(window.__businessHours || null), 30000);
+    updateStatus();
+    setInterval(updateStatus, 30000);
   </script>
 </body>
 </html>

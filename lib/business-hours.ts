@@ -53,11 +53,27 @@ export function specialDayFor(hours: BusinessHours | null | undefined, dateKey: 
   };
 }
 
+// 統一文案表（2026-12-17）：LIFF、LINE 關鍵字「營業時間」、POS 燈號
+// 共用同一組 label（標題）/ detail（說明一行）/ ctaLabel（主按鈕），
+// 不再各寫各的。原則：字面屬實、時間只出現一次、店休事由只出現一次、
+// 還沒開店不寫「供應中／休息中」含糊帶過。
+// kind 供各介面切換按鈕與標籤；label/detail/ctaLabel 是表上的客人文案。
+export type ShopStatusKind =
+  | 'open' // 營業中
+  | 'before-open' // 今日 HH:MM 開始營業，可預訂今日取餐
+  | 'after-close' // 今日已打烊，可預訂明日取餐（明日有開時）
+  | 'regular-closed' // 今日公休（固定公休）
+  | 'special-closed' // 今日臨時店休（＋事由）
+  | 'paused' // 暫停接單中（＋事由）
+  | 'unknown'; // 查不到營業設定（webhook 無「載入中」狀態，以此代替）
+
 export type ShopStatus = {
   isOpen: boolean;
   canOrder: boolean;
   label: string;
   detail: string;
+  kind: ShopStatusKind;
+  ctaLabel: string;
   todayIsSpecialClosed?: boolean;
   tomorrowIsSpecialClosed?: boolean;
 };
@@ -161,9 +177,52 @@ function isOpenNow(schedule: ReturnType<typeof dayHours>, minutes: number) {
 }
 
 // 週排程描述店面通常營業時間；specialDates 對指定台灣日期覆蓋週排程。
-// shopMode 僅控制線上接單，不代表實體店面開／關。
+// shopMode 僅控制線上接單，不代表實體店面開／關：
+//   'closed' = 今日暫停接單（明日照常），'off' = 線上點餐全暫停。
+// 暫停接單的事由目前只有 specialDates 的 reason 可帶（hoursAnnouncement
+// 是未使用的舊欄位，不拿來顯示以免掛到過期文案）；沒有事由就不編造，
+// 改顯示今日營業時間。
+// isOpen / canOrder 的判定與舊版完全相同，只換 label/detail 文案並
+// 新增 kind/ctaLabel，既有 page.tsx 用法（shop.isOpen）不受影響。
+
+function formatTime(time: string | undefined, fallback: string) {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(String(time || '').trim());
+  if (!match) return fallback;
+  return `${match[1].padStart(2, '0')}:${match[2]}`;
+}
+
+const WEEKDAY_LABEL: Record<DayKey, string> = {
+  mon: '一', tue: '二', wed: '三', thu: '四', fri: '五', sat: '六', sun: '日',
+};
+
+// 下次營業日：從明天起往後找第一個有開的日子（週排程＋特殊日期）。
+// 找不到（例如整月店休）回 null，文案改寫「尚未公布」，不編造時間。
+function nextOpening(hours: BusinessHours, todayKey: string) {
+  for (let offset = 1; offset <= 30; offset += 1) {
+    const dateKey = addCalendarDays(todayKey, offset);
+    const schedule = dayHours(hours, dateKey);
+    if (schedule.open) return { dateKey, offset, schedule };
+  }
+  return null;
+}
+
+function nextOpeningDetail(hours: BusinessHours, todayKey: string) {
+  const next = nextOpening(hours, todayKey);
+  if (!next) return '下次營業時間尚未公布';
+  const [, month, day] = next.dateKey.split('-').map(Number);
+  const start = formatTime(next.schedule.start, DEFAULT_HOURS.start);
+  const end = formatTime(next.schedule.end, DEFAULT_HOURS.end);
+  return `下次營業：${month}月${day}日（${WEEKDAY_LABEL[dayKeyForDate(next.dateKey)]}）${start}–${end}`;
+}
+
 export function getShopStatus(hours: BusinessHours | null, now = new Date()): ShopStatus {
-  if (!hours) return { isOpen: false, canOrder: false, label: '營業資訊待同步', detail: '目前無法確認店家最新營業設定。' };
+  if (!hours) {
+    return {
+      isOpen: false, canOrder: false, kind: 'unknown',
+      label: '營業資訊待同步', detail: '目前無法確認店家最新營業設定。',
+      ctaLabel: '查看營業時間',
+    };
+  }
 
   const mode = hours.shopMode || (hours.shopClosed ? 'off' : 'auto');
   const todayParts = taipeiParts(now);
@@ -181,32 +240,84 @@ export function getShopStatus(hours: BusinessHours | null, now = new Date()): Sh
       : mode === 'open' || Boolean(today.open && todayParts.minutes < toMinutes(today.end || DEFAULT_HOURS.end));
   const canOrder = mode === 'off' ? false : todayCanOrder || Boolean(tomorrow.open);
 
-  let label: string;
-  if (isOpen) label = today.isSpecial ? '特別營業中' : '今日營業中';
-  else if (!today.open) label = today.isSpecial ? '臨時店休' : '今日店休';
-  else if (todayParts.minutes < toMinutes(today.start || DEFAULT_HOURS.start)) label = '尚未營業';
-  else label = '今日已打烊';
+  const base = {
+    isOpen, canOrder,
+    todayIsSpecialClosed: todaySpecialClosed,
+    tomorrowIsSpecialClosed: tomorrowSpecialClosed,
+  };
+  const todayStart = formatTime(today.start, DEFAULT_HOURS.start);
+  const todayEnd = formatTime(today.end, DEFAULT_HOURS.end);
+  const todayRange = `今日 ${todayStart}–${todayEnd}`;
+  // 事由只出現一次：特殊日期填的 reason，trim 後非空才用。
+  const reason = today.isSpecial && typeof today.reason === 'string' && today.reason.trim()
+    ? today.reason.trim()
+    : '';
+  // 'open' 強制營業只作用今天、且不覆蓋臨時店休（與 validatePickupSlot 一致）。
+  const forcedOpenToday = mode === 'open' && !today.isSpecial;
+  const todayScheduleOpen = Boolean(today.open) || forcedOpenToday;
+  const startMinutes = toMinutes(today.start || DEFAULT_HOURS.start);
+  const endMinutes = toMinutes(today.end || DEFAULT_HOURS.end);
 
-  const hoursDetail = today.open
-    ? `營業時間 ${today.start || DEFAULT_HOURS.start} – ${today.end || DEFAULT_HOURS.end}`
-    : today.reason || '今天沒有安排營業。';
-  const orderDetail = mode === 'off'
-    ? '目前線上點餐暫停；店面營業狀態仍依營業時間與特殊日期顯示。'
-    : mode === 'closed'
-      ? '今日線上接單已截止；店面營業狀態仍依營業時間顯示。'
-      : '';
-  const hasTodayOrder = todayCanOrder;
-  const hasTomorrowOrder = Boolean(tomorrow.open);
-  let availabilityDetail = '';
-  if (!hasTodayOrder && !hasTomorrowOrder) {
-    if (todaySpecialClosed && tomorrowSpecialClosed) availabilityDetail = '今天與明天皆為臨時店休，暫停線上點餐。';
-    else if (todaySpecialClosed) availabilityDetail = '今天為臨時店休，明天也沒有可預約時段，暫停線上點餐。';
-    else if (tomorrowSpecialClosed) availabilityDetail = '今天已無可預約時段，明天為臨時店休，暫停線上點餐。';
-    else availabilityDetail = '今天與明天都沒有可預約時段，暫停線上點餐。';
-  } else if (todaySpecialClosed) {
-    availabilityDetail = tomorrowSpecialClosed ? '今天與明天皆為臨時店休，暫停線上點餐。' : '今天為臨時店休，可改預約明天營業時段。';
+  // 1) 今日臨時店休：標題照表，說明＝事由（有才寫）＋下次營業，時間只出現一次。
+  if (todaySpecialClosed) {
+    const next = nextOpeningDetail(hours, todayParts.dateKey);
+    return {
+      ...base, kind: 'special-closed', label: '今日臨時店休',
+      detail: reason ? `${reason}；${next}` : next,
+      ctaLabel: '查看營業時間',
+    };
   }
-  const detail = [today.isSpecial && today.reason ? today.reason : hoursDetail, availabilityDetail, orderDetail].filter(Boolean).join(' ');
 
-  return { isOpen, canOrder, label, detail, todayIsSpecialClosed: todaySpecialClosed, tomorrowIsSpecialClosed: tomorrowSpecialClosed };
+  // 2) 今日公休（固定公休）：說明給下次營業日期與時間。
+  if (!todayScheduleOpen) {
+    return {
+      ...base, kind: 'regular-closed', label: '今日公休',
+      detail: nextOpeningDetail(hours, todayParts.dateKey),
+      ctaLabel: '查看下次營業時間',
+    };
+  }
+
+  // 3) 暫停接單：'off' 全暫停（明日也不能預訂）隨時顯示；
+  //    'closed' 只暫停今日，打烊後改走「今日已打烊／預訂明日」。
+  //    說明＝事由（有才寫）＋今日營業時間，兩者各出現一次。
+  if (mode === 'off' || (mode === 'closed' && todayParts.minutes < endMinutes)) {
+    return {
+      ...base, kind: 'paused', label: '暫停接單中',
+      detail: reason ? `${reason}；${todayRange}` : todayRange,
+      ctaLabel: '查看營業時間',
+    };
+  }
+
+  // 4) 營業中。
+  if (todayParts.minutes >= startMinutes && todayParts.minutes < endMinutes) {
+    return {
+      ...base, kind: 'open', label: '營業中',
+      detail: reason ? `${todayRange}；${reason}` : todayRange,
+      ctaLabel: '去點餐',
+    };
+  }
+
+  // 5) 尚未營業（今天會開）：標題帶開店時間，說明不重複時間，
+  //    明寫可預訂今日取餐，不寫含糊的「休息中」。
+  if (todayParts.minutes < startMinutes) {
+    return {
+      ...base, kind: 'before-open', label: `今日 ${todayStart} 開始營業`,
+      detail: reason ? `可先預訂，開店後取餐；${reason}` : '可先預訂，開店後取餐',
+      ctaLabel: '預訂今日取餐',
+    };
+  }
+
+  // 6) 今日已打烊：明日有開才承諾預訂明日；明日也休就給下次營業。
+  if (tomorrow.open) {
+    return {
+      ...base, kind: 'after-close', label: '今日已打烊',
+      detail: `明日 ${formatTime(tomorrow.start, DEFAULT_HOURS.start)} 開始營業`,
+      ctaLabel: '預訂明日取餐',
+    };
+  }
+  return {
+    ...base, kind: 'after-close', label: '今日已打烊',
+    detail: nextOpeningDetail(hours, todayParts.dateKey),
+    ctaLabel: '查看下次營業時間',
+  };
 }
