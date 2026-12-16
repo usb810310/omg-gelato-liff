@@ -14,7 +14,7 @@ import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getDatabase, onValue, ref } from 'firebase/database';
 import { getShopStatus, specialDayFor, type BusinessHours } from '@/lib/business-hours';
 import { MEMBER_REWARD_OPTIONS } from '@/lib/member-rewards';
-import { OMG_LOGO, PRODUCT_DUO, PRODUCT_SHARE, PRODUCT_SOLO } from './product-images';
+import { HALF_OFF_DUO, HALF_OFF_SOLO, OMG_LOGO, PRODUCT_DUO, PRODUCT_SHARE, PRODUCT_SOLO } from './product-images';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyDvzZKr2x3TGeOFZGisKKXjbYH00DLVhKg',
@@ -95,7 +95,15 @@ const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = 
 // 並存 sessionStorage，登入回來（redirectUri 不能帶參數，否則與 Callback URL
 // 不符被 LINE 擋）再還原到小卡指定的分頁，還原後清除避免之後開首頁又跳舊分頁。
 const ENTRY_KEY = 'omg-liff-v2-entry';
-const BUILD_MARKER = '2026-12-16 個資姓氏稱謂・商品照整卡選口味';
+const BUILD_MARKER = 'Preview 2026-12-16 半價券5折圖對應';
+// 兌換好禮／我的兌換券圖對應：半價券用店主 5 折照，兌換券用商品照。
+function rewardImage(typeOrTitle: string) {
+  const t = typeOrTitle || '';
+  const half = t.includes('half') || t.includes('半價');
+  const duo = t.includes('duet') || t.includes('雙重奏');
+  if (half) return duo ? HALF_OFF_DUO : HALF_OFF_SOLO;
+  return duo ? PRODUCT_DUO : PRODUCT_SOLO;
+}
 // 已轉移卡片移除狀態：綁 LINE userId 存 localStorage，換帳號不會誤隱藏；只隱藏已轉移卡，未轉移入口不受影響。
 const legacyCardDismissedKey = (userId: string) => `omg-liff-v2-legacy-card-dismissed:${userId}`;
 function entryParams(): { params: URLSearchParams; fromUrl: boolean } {
@@ -1036,8 +1044,8 @@ export default function LiffV2() {
           <h2>兌換好禮</h2>
           <div className="grid2">
           {MEMBER_REWARD_OPTIONS.map((r) => (
-            <article key={r.type} className="card product">
-              <span className="iconTile" aria-hidden="true">{r.type.includes('duet') ? '🍨' : '🍦'}</span>
+            <article key={r.type} className="card product rewardCard">
+              <img className="rewardPhoto" src={rewardImage(r.type)} alt={r.title} />
               <strong className="productName">{r.title}</strong>
               <span className="price">{r.pointsCost} 點</span>
               <button className="btn primary cardBtn" disabled={busy || balance < r.pointsCost} onClick={() => redeem(r.type, r.title)}>立即兌換</button>
@@ -1046,7 +1054,7 @@ export default function LiffV2() {
           </div>
           {vouchers.length > 0 && <><h2>我的兌換券</h2>{vouchers.map(([id, v]) => (
             <article key={id} className="card">
-              <p className="row"><strong>{v.title}</strong><span className="muted">到店出示核銷</span></p>
+              <p className="row voucherRow"><img className="voucherThumb" src={rewardImage(v.title || '')} alt={v.title || '兌換券'} /><strong>{v.title}</strong><span className="muted">到店出示核銷</span></p>
               {voucherQr?.voucherId === id && voucherQr.expiresAt > now ? (
                 <div className="center">
                   <img src={voucherQr.dataUrl} alt={`${v.title}核銷碼`} width={220} height={220} />
@@ -1294,6 +1302,11 @@ html,body{background:#f6f5f0}
 .productPhoto{width:88px;height:88px;flex:none;align-self:center;object-fit:cover;border-radius:16px;background:var(--mist)}
 .productHint{flex:none;color:var(--terracotta);font-weight:700;font-size:14px;white-space:nowrap}
 .iconTile{width:52px;height:52px;border-radius:12px;background:var(--mist);display:grid;place-items:center;font-size:27px;margin-bottom:6px}
+.rewardCard{overflow:hidden}
+.rewardPhoto{width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:14px;background:var(--mist);margin-bottom:2px}
+.voucherRow{align-items:center;gap:12px}
+.voucherRow strong{flex:1 1 auto}
+.voucherThumb{width:56px;height:56px;flex:none;object-fit:cover;border-radius:12px;background:var(--mist)}
 .productName{font-size:17px;line-height:1.35;color:var(--ink)}
 .productDesc{margin:0}
 .grams{color:var(--ink);font-weight:700}
