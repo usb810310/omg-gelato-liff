@@ -10,7 +10,8 @@ import { createCancelRequest, listOwnCancelRequests } from '@/lib/cancel-request
 // 時，系統依 lineUserId 自動找最近一筆未付款、還沒可取餐的訂單（含自動接單
 // accepted/preparing，ready 後不可），建立 pos/cancelRequests 申請（防重複），
 // POS 跳提醒由店家同意/拒絕；Reply 回覆已通知店家，請傳「取消結果」查詢。
-// 傳「取消結果」→ Reply 最新一筆申請狀態（待店家確認/已同意取消/已拒絕）。
+// 傳「取消結果」→ Reply Flex 卡片顯示最新一筆申請狀態。取消相關回覆
+// 2026-12-16 改專業 Flex 卡片（品牌色、狀態步驟、查詢按鈕），仍走 Reply。
 // 全程 Reply API，不發 Push、不佔每月推播額度；取消不再另外寫
 // pos/lineKeywordMessages，避免 POS 同一件事跳兩次提醒。
 // 取消以外的自訂提醒關鍵字仍寫入 pos/lineKeywordMessages 供 POS 提醒：
@@ -226,67 +227,323 @@ async function recordKeywordMessage(
   return true;
 }
 
-function pickupSuffix(pickupNo: unknown, orderNo: unknown) {
-  const label = String(pickupNo || orderNo || '').trim();
-  return label ? `（取餐號 ${label}）` : '';
+// ── 取消訂單 Flex 卡片（店主 2026-12-16：要專業設計感）────────────
+// 與 LIFF 五分頁同一套品牌色：深綠 #173F35、紙色 #FAF6EF、陶土橘 #B36A3C。
+// 卡片是發出當下的快照、不會自動更新，所以卡上明寫提醒，客人點
+// 「查詢取消結果」按鈕（message action，等同傳「取消結果」）拿最新狀態。
+// 全程 Reply API，不佔推播額度；申請邏輯不變，店家在 POS 同意才取消。
+type CancelCardInput = {
+  eyebrow: string;
+  title: string;
+  statusLabel: string;
+  statusTone: 'pending' | 'approved' | 'rejected' | 'neutral';
+  description: string;
+  pickupNo?: string;
+  orderNo?: string;
+  items?: Array<{ name?: string; qty?: number; flavorDisplay?: string }>;
+  total?: number | string;
+  step: 1 | 2 | 3;
+  note?: string;
+  primary: { label: string; action: Record<string, unknown> };
+  secondary?: { label: string; action: Record<string, unknown> };
+};
+
+const STATUS_TONES = {
+  pending: { bg: '#F7ECDF', fg: '#8F4F27' },
+  approved: { bg: '#E3EFE7', fg: '#1E5B43' },
+  rejected: { bg: '#F6E3DC', fg: '#9A3B26' },
+  neutral: { bg: '#EFE9E1', fg: '#6B5D4F' },
+} as const;
+
+function messageAction(label: string, text: string) {
+  return { type: 'message', label, text };
+}
+function uriAction(label: string, uri: string) {
+  return { type: 'uri', label, uri };
+}
+
+function stepRow(step: 1 | 2 | 3) {
+  const labels = ['申請送出', '店家確認', '結果查詢'];
+  const contents: Record<string, unknown>[] = [];
+  labels.forEach((label, index) => {
+    const done = index + 1 < step;
+    const current = index + 1 === step;
+    if (index > 0) {
+      contents.push({
+        type: 'box', layout: 'vertical', flex: 1, justifyContent: 'center',
+        contents: [{ type: 'separator', color: done || current ? '#B36A3C' : '#E3D9CC' }],
+      });
+    }
+    contents.push({
+      type: 'box', layout: 'vertical', flex: 0, alignItems: 'center', spacing: 'xs',
+      contents: [
+        {
+          type: 'box', layout: 'vertical', width: '26px', height: '26px',
+          cornerRadius: '13px', justifyContent: 'center', alignItems: 'center',
+          backgroundColor: done || current ? '#173F35' : '#EFE9E1',
+          contents: [{
+            type: 'text', text: done ? '✓' : String(index + 1), size: 'xs',
+            weight: 'bold', align: 'center',
+            color: done || current ? '#FFFFFF' : '#8A7F73',
+          }],
+        },
+        {
+          type: 'text', text: label, size: 'xxs', align: 'center', wrap: false,
+          weight: current ? 'bold' : 'regular',
+          color: current ? '#173F35' : '#8A7F73',
+        },
+      ],
+    });
+  });
+  return { type: 'box', layout: 'horizontal', margin: 'lg', contents };
+}
+
+function cancelFlexCard(input: CancelCardInput): ReplyMessage {
+  const tone = STATUS_TONES[input.statusTone];
+  const itemRows: Record<string, unknown>[] = [];
+  (input.items || []).slice(0, 4).forEach((item) => {
+    const qty = Number(item.qty || 1);
+    itemRows.push({
+      type: 'box', layout: 'horizontal', margin: 'sm', contents: [
+        { type: 'text', text: `${item.name || '商品'}${qty > 1 ? ` × ${qty}` : ''}`, size: 'sm', color: '#181512', wrap: true, flex: 5 },
+        ...(item.flavorDisplay
+          ? [{ type: 'text', text: String(item.flavorDisplay).split(/\s*\+\s*/).join('＋'), size: 'xs', color: '#8A7F73', align: 'end', wrap: true, flex: 4 }]
+          : []),
+      ],
+    });
+  });
+  const total = Number(input.total);
+  const hasTotal = Number.isFinite(total) && total > 0;
+  return {
+    type: 'flex',
+    altText: `${input.title}｜${input.statusLabel}${input.pickupNo ? `，取餐號 ${input.pickupNo}` : ''}`,
+    quickReply: quickReply(),
+    contents: {
+      type: 'bubble', size: 'mega',
+      body: {
+        type: 'box', layout: 'vertical', paddingAll: '0px', spacing: 'none',
+        backgroundColor: '#FAF6EF',
+        contents: [
+          {
+            type: 'box', layout: 'vertical', paddingAll: '18px', spacing: 'none',
+            backgroundColor: '#173F35',
+            contents: [
+              { type: 'text', text: 'OMG! ON MY GELATO', size: 'xxs', weight: 'bold', color: '#C9A227', wrap: false },
+              { type: 'text', text: input.eyebrow, size: 'xs', color: '#BFD3C9', margin: 'md', wrap: false },
+              { type: 'text', text: input.title, size: 'xl', weight: 'bold', color: '#FFFFFF', wrap: true, margin: 'xs' },
+            ],
+          },
+          {
+            type: 'box', layout: 'vertical', paddingAll: '18px', spacing: 'none',
+            contents: [
+              {
+                type: 'box', layout: 'horizontal', alignItems: 'center', contents: [
+                  {
+                    type: 'box', layout: 'vertical', flex: 0, paddingAll: '6px',
+                    backgroundColor: tone.bg, cornerRadius: '999px',
+                    contents: [{ type: 'text', text: `● ${input.statusLabel}`, size: 'xs', weight: 'bold', color: tone.fg, wrap: false }],
+                  },
+                  ...(input.pickupNo
+                    ? [{
+                        type: 'box', layout: 'vertical', flex: 1, contents: [
+                          { type: 'text', text: '取餐號', size: 'xxs', color: '#8A7F73', align: 'end', wrap: false },
+                          { type: 'text', text: input.pickupNo, size: 'xl', weight: 'bold', color: '#B36A3C', align: 'end', wrap: false },
+                        ],
+                      }]
+                    : []),
+                ],
+              },
+              { type: 'text', text: input.description, size: 'sm', color: '#4A4238', wrap: true, margin: 'md', lineSpacing: '4px' },
+              ...(itemRows.length || hasTotal
+                ? [{
+                    type: 'box', layout: 'vertical', margin: 'lg', paddingAll: '12px',
+                    backgroundColor: '#FFFFFF', cornerRadius: '12px',
+                    contents: [
+                      { type: 'text', text: '訂單內容', size: 'xxs', weight: 'bold', color: '#8A7F73', wrap: false },
+                      ...itemRows,
+                      ...(hasTotal
+                        ? [
+                            { type: 'separator', margin: 'md', color: '#ECE5DC' },
+                            {
+                              type: 'box', layout: 'horizontal', margin: 'md', contents: [
+                                { type: 'text', text: '合計', size: 'sm', color: '#8A7F73', flex: 1 },
+                                { type: 'text', text: `$${total.toFixed(0)}`, size: 'md', weight: 'bold', color: '#181512', align: 'end', flex: 1 },
+                              ],
+                            },
+                          ]
+                        : []),
+                    ],
+                  }]
+                : []),
+              stepRow(input.step),
+              ...(input.orderNo
+                ? [{ type: 'text', text: `訂單編號 ${input.orderNo}`, size: 'xxs', color: '#A79B8C', margin: 'lg', wrap: false }]
+                : []),
+              {
+                type: 'text',
+                text: input.note || '這張卡片是發出當下的狀態，不會自動更新；點下方按鈕查詢最新結果。',
+                size: 'xxs', color: '#A79B8C', wrap: true, margin: 'sm', lineSpacing: '3px',
+              },
+            ],
+          },
+        ],
+      },
+      footer: {
+        type: 'box', layout: 'vertical', paddingAll: '12px', spacing: 'sm',
+        backgroundColor: '#FAF6EF',
+        contents: [
+          { type: 'button', style: 'primary', height: 'md', color: '#173F35', action: input.primary.action },
+          ...(input.secondary
+            ? [{ type: 'button', style: 'secondary', height: 'md', action: input.secondary.action }]
+            : []),
+        ],
+      },
+    },
+  };
+}
+
+function viewOrderButton(orderNo?: string) {
+  return { label: '查看訂單', action: uriAction('查看訂單', getLiffV2Url({ tab: 'service', orderNo })) };
+}
+function resultButton() {
+  return { label: '查詢取消結果', action: messageAction('查詢取消結果', '取消結果') };
 }
 
 // LINE 傳「取消訂單」/「取消」：自動找最近一筆未付款、未可取餐訂單建申請，
-// POS 跳提醒等店家同意/拒絕；Reply 回覆客人，不推播。防重複在
+// POS 跳提醒等店家同意/拒絕；Reply Flex 卡片告知客人，不推播。防重複在
 // createCancelRequest 內（同一訂單已有 pending 申請就回 duplicate）。
-async function cancelKeywordReply(lineUserId: string, text: string): Promise<string> {
-  if (!lineUserId) {
-    return '找不到可以申請取消的訂單。\n只有尚未付款、還沒可取餐的訂單可以申請取消；需要協助請直接聯絡店家。';
-  }
+async function cancelKeywordCard(lineUserId: string, text: string): Promise<ReplyMessage> {
+  const notFound = () => cancelFlexCard({
+    eyebrow: '取消訂單申請',
+    title: '找不到可取消的訂單',
+    statusLabel: '無可申請訂單',
+    statusTone: 'neutral',
+    description: '只有今天尚未付款、還沒可取餐的訂單可以申請取消。剛下單的話請稍等幾秒再試；已可取餐或已付款，請直接聯絡店家。',
+    step: 1,
+    primary: viewOrderButton(),
+    secondary: { label: '今日口味', action: messageAction('今日口味', '今日口味') },
+  });
+  if (!lineUserId) return notFound();
   try {
     const result = await createCancelRequest({
       userId: lineUserId,
       message: text.slice(0, 500),
       source: 'line-keyword',
     });
-    const suffix = pickupSuffix(
-      result.request?.pickupNo || result.order?.pickupNo,
-      result.request?.orderNo || result.order?.orderNo,
-    );
-    if (result.outcome === 'created') {
-      return `已收到你的取消申請${suffix}，已通知店家，請等店家確認。\n店家確認前訂單還沒有取消；稍後傳「取消結果」就可以查詢結果。`;
+    const pickupNo = String(result.request?.pickupNo || result.order?.pickupNo || result.order?.orderNo || '');
+    const orderNo = String(result.request?.orderNo || result.order?.orderNo || '');
+    const items = result.request?.items || result.order?.items;
+    const total = result.request?.orderTotal ?? result.order?.total;
+    if (result.outcome === 'created' || result.outcome === 'duplicate') {
+      return cancelFlexCard({
+        eyebrow: '取消訂單申請',
+        title: result.outcome === 'created' ? '申請已送出' : '申請已在處理中',
+        statusLabel: '待店家確認',
+        statusTone: 'pending',
+        description: result.outcome === 'created'
+          ? '已通知店家。店家確認前，訂單還沒有取消，請先不要重複申請。'
+          : '這筆訂單已經送出取消申請，正在等店家確認，不用重複申請。',
+        pickupNo, orderNo, items, total,
+        step: 2,
+        primary: resultButton(),
+        secondary: viewOrderButton(orderNo || undefined),
+      });
     }
-    if (result.outcome === 'duplicate') {
-      return `這筆訂單${suffix}已經送出取消申請，正在等店家確認，不用重複申請。\n稍後傳「取消結果」就可以查詢結果。`;
-    }
-    if (result.outcome === 'not_found') {
-      return '找不到可以申請取消的訂單。\n只有尚未付款、還沒可取餐的訂單可以申請取消；如果已經可取餐或已付款，請直接聯絡店家。';
-    }
-    // 已付款／付款處理中／已可取餐／已取消：沿用申請邏輯的說明文字。
-    return result.replyText;
+    if (result.outcome === 'not_found') return notFound();
+    const blocked: Record<string, { title: string; label: string; tone: CancelCardInput['statusTone']; desc: string }> = {
+      paid: { title: '已付款，無法在此取消', label: '已付款', tone: 'rejected', desc: '這筆訂單已經付款，需要取消請聯絡店家協助退款處理。' },
+      processing: { title: '付款處理中', label: '付款處理中', tone: 'pending', desc: '付款還在處理，暫時無法申請取消。請稍後再試，或直接聯絡店家。' },
+      accepted: { title: '已可取餐，無法申請取消', label: '已可取餐', tone: 'rejected', desc: '這筆訂單已經可取餐或已完成，無法在這裡申請取消。需要協助請直接聯絡店家。' },
+      already_cancelled: { title: '這筆訂單已取消', label: '已取消', tone: 'approved', desc: '訂單已經取消了，不用再處理。想再來一球，隨時歡迎重新點餐。' },
+    };
+    const info = blocked[result.outcome] || blocked.accepted;
+    return cancelFlexCard({
+      eyebrow: '取消訂單申請',
+      title: info.title,
+      statusLabel: info.label,
+      statusTone: info.tone,
+      description: info.desc,
+      pickupNo, orderNo, items, total,
+      step: 1,
+      primary: viewOrderButton(orderNo || undefined),
+      secondary: { label: '今日口味', action: messageAction('今日口味', '今日口味') },
+    });
   } catch (error) {
     console.error('[line-webhook] 建立取消申請失敗', error);
-    return '不好意思，取消申請暫時送不出去，請稍後再傳一次「取消訂單」，或直接聯絡店家。';
+    return cancelFlexCard({
+      eyebrow: '取消訂單申請',
+      title: '申請暫時送不出去',
+      statusLabel: '請稍後再試',
+      statusTone: 'neutral',
+      description: '不好意思，系統暫時無法送出申請。請稍後再試一次，或直接聯絡店家。',
+      step: 1,
+      primary: { label: '再試一次', action: messageAction('再試一次', '取消訂單') },
+      secondary: viewOrderButton(),
+    });
   }
 }
 
-// LINE 傳「取消結果」：Reply 最新一筆取消申請狀態，不推播。
-async function cancelResultReply(lineUserId: string): Promise<string> {
-  if (!lineUserId) {
-    return '目前沒有取消申請紀錄。\n需要取消訂單，請傳「取消訂單」，系統會幫你通知店家。';
-  }
+// LINE 傳「取消結果」：Reply Flex 卡片顯示最新一筆取消申請狀態，不推播。
+async function cancelResultCard(lineUserId: string): Promise<ReplyMessage> {
+  const none = () => cancelFlexCard({
+    eyebrow: '取消申請結果',
+    title: '目前沒有申請紀錄',
+    statusLabel: '無申請紀錄',
+    statusTone: 'neutral',
+    description: '需要取消今天的訂單，點下方「申請取消訂單」，系統會幫你通知店家確認。',
+    step: 1,
+    primary: { label: '申請取消訂單', action: messageAction('申請取消訂單', '取消訂單') },
+    secondary: viewOrderButton(),
+  });
+  if (!lineUserId) return none();
   try {
     const [latest] = await listOwnCancelRequests(lineUserId, 1);
-    if (!latest) {
-      return '目前沒有取消申請紀錄。\n需要取消訂單，請傳「取消訂單」，系統會幫你通知店家。';
-    }
-    const suffix = pickupSuffix(latest.pickupNo, latest.orderNo);
-    const note = latest.decisionNote ? `\n店家備註：${latest.decisionNote}` : '';
+    if (!latest) return none();
+    const base = {
+      eyebrow: '取消申請結果',
+      pickupNo: String(latest.pickupNo || latest.orderNo || ''),
+      orderNo: String(latest.orderNo || ''),
+      items: latest.items,
+      total: latest.orderTotal,
+    };
+    const note = latest.decisionNote ? `店家備註：${latest.decisionNote}` : undefined;
     if (latest.status === 'approved') {
-      return `取消申請結果${suffix}：已同意取消，訂單已取消。${note}`;
+      return cancelFlexCard({
+        ...base, title: '店家已同意取消', statusLabel: '已取消', statusTone: 'approved',
+        description: '這筆訂單已取消完成。謝謝你告訴我們，期待下次再為你挖一球。',
+        step: 3, note,
+        primary: { label: '今日口味', action: messageAction('今日口味', '今日口味') },
+        secondary: viewOrderButton(base.orderNo || undefined),
+      });
     }
     if (latest.status === 'rejected') {
-      return `取消申請結果${suffix}：店家已拒絕取消，訂單保留。\n需要協助請直接聯絡店家。${note}`;
+      return cancelFlexCard({
+        ...base, title: '店家未同意取消', statusLabel: '訂單保留', statusTone: 'rejected',
+        description: '這筆訂單會照常保留，請依取餐號到店取餐。需要協助請直接聯絡店家。',
+        step: 3, note,
+        primary: viewOrderButton(base.orderNo || undefined),
+        secondary: { label: '會員碼', action: uriAction('會員碼', getLiffV2Url({ tab: 'qr' })) },
+      });
     }
-    return `取消申請結果${suffix}：待店家確認，訂單還沒有取消。\n稍後再傳「取消結果」查詢。`;
+    return cancelFlexCard({
+      ...base, title: '等待店家確認', statusLabel: '待店家確認', statusTone: 'pending',
+      description: '申請已送到店家，訂單還沒有取消。店家確認後，點下方按鈕查詢最新結果。',
+      step: 2, note,
+      primary: resultButton(),
+      secondary: viewOrderButton(base.orderNo || undefined),
+    });
   } catch (error) {
     console.error('[line-webhook] 查詢取消申請結果失敗', error);
-    return '不好意思，現在查不到取消申請結果，請稍後再傳一次「取消結果」。';
+    return cancelFlexCard({
+      eyebrow: '取消申請結果',
+      title: '暫時查不到結果',
+      statusLabel: '請稍後再試',
+      statusTone: 'neutral',
+      description: '不好意思，現在查不到取消申請結果。請稍後再點一次查詢。',
+      step: 2,
+      primary: resultButton(),
+      secondary: viewOrderButton(),
+    });
   }
 }
 
@@ -346,14 +603,14 @@ export async function POST(request: Request) {
     const lineUserId = event.source?.userId || '';
     // 「取消結果」要先於「取消」判斷（前者含後者）：Reply 最新申請狀態。
     if (text.includes('取消結果')) {
-      if (event.replyToken) await replyText(event.replyToken, await cancelResultReply(lineUserId));
+      if (event.replyToken) await replyMessages(event.replyToken, [await cancelResultCard(lineUserId)]);
       continue;
     }
     // 「取消訂單」/「取消」：自動建取消申請等 POS 同意/拒絕，Reply 告知客人。
     // 沒有 replyToken 也先建申請（POS 仍會跳提醒），有 token 才回覆。
     if (text.includes('取消訂單') || text.includes('取消')) {
-      const reply = await cancelKeywordReply(lineUserId, text);
-      if (event.replyToken) await replyText(event.replyToken, reply);
+      const card = await cancelKeywordCard(lineUserId, text);
+      if (event.replyToken) await replyMessages(event.replyToken, [card]);
       continue;
     }
     // 取消以外的自訂提醒關鍵字：寫入 POS 提醒後不自動回覆、不推播。
