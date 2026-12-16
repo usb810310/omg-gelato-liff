@@ -14,6 +14,7 @@ import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getDatabase, onValue, ref } from 'firebase/database';
 import { getShopStatus, specialDayFor, type BusinessHours } from '@/lib/business-hours';
 import { MEMBER_REWARD_OPTIONS } from '@/lib/member-rewards';
+import { OMG_LOGO, PRODUCT_DUO, PRODUCT_SHARE, PRODUCT_SOLO } from './product-images';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyDvzZKr2x3TGeOFZGisKKXjbYH00DLVhKg',
@@ -38,9 +39,9 @@ const AUTO_LOGIN_ORIGINS = new Set([
 ]);
 // 克數標示（店主截圖確認）：獨享杯 100g ±／雙重奏 140g ±／分享盒 500g ±。
 const PRODUCTS = [
-  { name: 'OMG獨享杯', price: 100, grams: 100, flavorCount: 1, points: 10, allowDuplicate: false, desc: '任選 1 種口味', note: '' },
-  { name: 'OMG雙重奏', price: 120, grams: 140, flavorCount: 2, points: 12, allowDuplicate: true, desc: '任選 2 種口味，可同口味', note: '' },
-  { name: 'OMG分享盒', price: 420, grams: 500, flavorCount: 3, points: 0, allowDuplicate: false, desc: '任選 3 種口味', note: '大容量分享最划算' },
+  { name: 'OMG獨享杯', price: 100, grams: 100, flavorCount: 1, points: 10, allowDuplicate: false, desc: '任選 1 種口味', note: '', image: PRODUCT_SOLO },
+  { name: 'OMG雙重奏', price: 120, grams: 140, flavorCount: 2, points: 12, allowDuplicate: true, desc: '任選 2 種口味，可同口味', note: '', image: PRODUCT_DUO },
+  { name: 'OMG分享盒', price: 420, grams: 500, flavorCount: 3, points: 0, allowDuplicate: false, desc: '任選 3 種口味', note: '大容量分享最划算', image: PRODUCT_SHARE },
 ] as const;
 
 type Tab = 'home' | 'points' | 'qr' | 'service' | 'member';
@@ -94,7 +95,7 @@ const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = 
 // 並存 sessionStorage，登入回來（redirectUri 不能帶參數，否則與 Callback URL
 // 不符被 LINE 擋）再還原到小卡指定的分頁，還原後清除避免之後開首頁又跳舊分頁。
 const ENTRY_KEY = 'omg-liff-v2-entry';
-const BUILD_MARKER = 'Preview 2026-12-16 營業狀態特殊日期格式相容';
+const BUILD_MARKER = 'Preview 2026-12-16 商品照・整卡選口味';
 // 已轉移卡片移除狀態：綁 LINE userId 存 localStorage，換帳號不會誤隱藏；只隱藏已轉移卡，未轉移入口不受影響。
 const legacyCardDismissedKey = (userId: string) => `omg-liff-v2-legacy-card-dismissed:${userId}`;
 function entryParams(): { params: URLSearchParams; fromUrl: boolean } {
@@ -814,7 +815,11 @@ export default function LiffV2() {
       <style>{CSS}</style>
       <header className="pageHead">
         <div className="pageHeadRow">
-          <p className="kicker">{PAGE_HEAD[tab].kicker}</p>
+          <span className="brandRow">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img className="brandLogo" src={OMG_LOGO} alt="OMG! On My Gelato" />
+            <p className="kicker">{PAGE_HEAD[tab].kicker}</p>
+          </span>
           <span className="headActions">
             <span className={`shop ${shop.isOpen ? 'open' : 'closed'}`}>{shop.isOpen ? '營業中' : '休息中'}</span>
             <button type="button" className="bellBtn" aria-label={unreadNotices ? `事件通知，${unreadNotices} 封未讀` : '事件通知'} onClick={openNotices}>
@@ -899,17 +904,19 @@ export default function LiffV2() {
           <div className="sectionRow" id="omg-order"><h2>線上點餐</h2><span className="sectionNote">{linePayEnabled ? '現場付款 / LINE Pay' : '現場付款'}</span></div>
           <div className="productList">
           {PRODUCTS.map((p) => (
-            <article key={p.name} className="card productRow">
-              <span className="iconTile productTile" aria-hidden="true">{p.flavorCount === 1 ? '🍨' : p.flavorCount === 2 ? '🍦' : '🎁'}</span>
-              <div className="productBody">
+            <button key={p.name} type="button" className="card productRow productCardBtn" disabled={submitting}
+              aria-label={`${p.name}，點此選口味`} onClick={() => { setPicking(p); setPicked([]); }}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img className="productPhoto" src={p.image} alt={p.name} />
+              <span className="productBody">
                 <strong className="productName">{p.name}</strong>
-                <p className="muted productDesc">{p.desc}・<strong className="grams">{p.grams}g ±</strong>{p.note ? `・${p.note}` : ''}{p.points > 0 ? `・回饋 ${p.points} 點` : ''}</p>
-                <div className="productFooter">
+                <span className="muted productDesc">{p.desc}・<strong className="grams">{p.grams}g ±</strong>{p.note ? `・${p.note}` : ''}{p.points > 0 ? `・回饋 ${p.points} 點` : ''}</span>
+                <span className="productFooter">
                   <span className="price">${p.price}</span>
-                  <button className="btn primary productBtn" disabled={submitting} onClick={() => { setPicking(p); setPicked([]); }}>選口味</button>
-                </div>
-              </div>
-            </article>
+                  <span className="productHint">點此選口味 ›</span>
+                </span>
+              </span>
+            </button>
           ))}
           </div>
           {cart.length > 0 && (
@@ -1264,7 +1271,13 @@ html,body{background:#f6f5f0}
 .productBody .productDesc{line-height:1.6;overflow-wrap:anywhere}
 .productFooter{margin-top:auto;padding-top:10px;display:flex;align-items:center;justify-content:space-between;gap:12px}
 .productFooter .price{margin-top:0}
-.productBtn{flex:none;min-width:104px;min-height:44px;padding:11px 20px;font-size:15px}
+.brandRow{display:flex;align-items:center;gap:10px;min-width:0}
+.brandLogo{width:34px;height:48px;flex:none;object-fit:contain;background:#fff;border-radius:10px;padding:3px 6px}
+.productCardBtn{width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:transform .12s ease,box-shadow .12s ease}
+.productCardBtn:active{transform:scale(.985)}
+.productCardBtn:disabled{opacity:.55;cursor:not-allowed}
+.productPhoto{width:88px;height:88px;flex:none;align-self:center;object-fit:cover;border-radius:16px;background:var(--mist)}
+.productHint{flex:none;color:var(--terracotta);font-weight:700;font-size:14px;white-space:nowrap}
 .iconTile{width:52px;height:52px;border-radius:12px;background:var(--mist);display:grid;place-items:center;font-size:27px;margin-bottom:6px}
 .productName{font-size:17px;line-height:1.35;color:var(--ink)}
 .productDesc{margin:0}
@@ -1397,5 +1410,5 @@ button.chip{cursor:pointer}
 .noticeItemBody .muted{font-size:13px}
 .noticeTime{flex:none;color:rgba(31,41,37,.45);font-size:13px;white-space:nowrap}
 .scanPrompt{display:inline-block;background:var(--mist);color:var(--forest);font-weight:700;border-radius:999px;padding:9px 16px;margin:10px 0 0;font-size:15px;line-height:1.4}
-@media (max-width:380px){.nav button{font-size:12px}.liffv2 h1{font-size:25px}.balance{font-size:60px}.grid2{gap:10px}.productName{font-size:16px}.productRow{gap:12px;padding:14px}.productTile{width:72px;height:72px;font-size:36px}.productBtn{min-width:92px;padding:11px 14px}.slotGrid{grid-template-columns:repeat(3,1fr)}}
+@media (max-width:380px){.nav button{font-size:12px}.liffv2 h1{font-size:25px}.balance{font-size:60px}.grid2{gap:10px}.productName{font-size:16px}.productRow{gap:12px;padding:14px}.productPhoto{width:72px;height:72px}.slotGrid{grid-template-columns:repeat(3,1fr)}}
 `;
