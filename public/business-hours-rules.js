@@ -63,11 +63,29 @@
     return hours * 60 + minutes;
   }
 
+  // POS 寫陣列 [{date, mode:'closed'|'custom', ...}]，舊系統寫物件
+  // {'YYYY-MM-DD': {open, ...}}，RTDB 陣列也可能變數字 key 物件；統一正規化。
+  function specialDayFor(hours, dateKey) {
+    const raw = hours && hours.specialDates;
+    if (!raw || typeof raw !== 'object') return undefined;
+    let entry;
+    if (Array.isArray(raw)) entry = raw.find((item) => item && typeof item === 'object' && item.date === dateKey);
+    else if (raw[dateKey] && typeof raw[dateKey] === 'object') entry = raw[dateKey];
+    else entry = Object.values(raw).find((item) => item && typeof item === 'object' && item.date === dateKey);
+    if (!entry) return undefined;
+    const open = typeof entry.open === 'boolean' ? entry.open : entry.mode !== 'closed';
+    const special = { open };
+    if (entry.start) special.start = entry.start;
+    if (entry.end) special.end = entry.end;
+    if (entry.reason) special.reason = entry.reason;
+    return special;
+  }
+
   function getDayHours(hours, dateKey) {
     const dayKey = getTaipeiDayKey(dateKey);
     if (!dayKey) return { ...DEFAULT_HOURS, isSpecial: false, dateKey };
     const weekly = { ...DEFAULT_HOURS, ...((hours && hours[dayKey]) || {}) };
-    const special = hours && hours.specialDates && hours.specialDates[dateKey];
+    const special = specialDayFor(hours, dateKey);
     if (!special || typeof special !== 'object') return { ...weekly, isSpecial: false, dateKey, dayKey };
     return { ...weekly, ...special, isSpecial: true, dateKey, dayKey };
   }
