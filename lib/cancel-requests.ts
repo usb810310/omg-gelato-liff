@@ -29,6 +29,13 @@ import { getPaymentDisplayStatus, isOrderCancelled, isOrderTerminal } from '@/li
 // 可申請範圍（店主 2026-12-15 放寬）：未付款、還沒可取餐前都可以申請，
 // 含自動接單的 accepted／preparing；ready（可取餐）後與已完成不可申請。
 // 已付款（需退款）或付款處理中不建立申請，回覆請聯絡店家。
+//
+// 自動配對（LINE 關鍵字，沒指定訂單）只看「今天」的訂單（Asia/Taipei
+// 當日，另給跨午夜 2 小時寬限：昨晚深夜剛下的單過午夜仍可申請）。
+// 2026-12-16 店主實測：舊的付款處理中訂單（非當日、狀態一直沒被清掉）
+// 被當成「最近一筆」回覆擋住客人。舊單一律不配對、也不拿來解釋回覆，
+// 沒有今天的單就回找不到可以申請取消的訂單。指定訂單（LIFF 訂單卡）
+// 不受此窗口限制，照舊逐項驗狀態。
 
 export const CANCELLABLE_STATUSES = new Set([
   '', 'waiting', 'pending', 'waiting_accept', 'accepted', 'preparing',
@@ -92,8 +99,35 @@ export function memberKeyFor(userId: string) {
 
 function orderTime(order: CancelOrderRecord) {
   const raw = order.createdAt ?? order.time;
-  const parsed = typeof raw === 'number' ? raw : Date.parse(String(raw || ''));
+  // 新單 createdAt 是 ISO 字串；舊單可能是秒或毫秒的數字（或數字字串）。
+  const numeric = typeof raw === 'number'
+    ? raw
+    : typeof raw === 'string' && /^\d+(\.\d+)?$/.test(raw.trim())
+      ? Number(raw)
+      : NaN;
+  if (Number.isFinite(numeric) && numeric > 0) {
+    // 1e11 以下視為秒（毫秒的現在約 1.7e12），換算成毫秒。
+    return numeric < 1e11 ? numeric * 1000 : numeric;
+  }
+  const parsed = Date.parse(String(raw || ''));
   return Number.isFinite(parsed) ? parsed : 0;
+}
+
+// Asia/Taipei 無日光節約，固定 UTC+8 即可算當地日期序號。
+function taipeiDayNumber(timestampMs: number) {
+  return Math.floor((timestampMs + 8 * 60 * 60 * 1000) / (24 * 60 * 60 * 1000));
+}
+
+const AUTO_CANCEL_CROSS_MIDNIGHT_GRACE_MS = 2 * 60 * 60 * 1000;
+const AUTO_CANCEL_CLOCK_SKEW_MS = 5 * 60 * 1000;
+
+// 自動配對的新鮮度：台北當日的訂單，或 2 小時內下的單（跨午夜寬限）。
+// 時間缺失／無法解析（orderTime 為 0）的舊單視為不新鮮，不配對也不回覆。
+export function isRecentAutoCancelOrder(order: CancelOrderRecord, now = Date.now()) {
+  const created = orderTime(order);
+  if (!created || created > now + AUTO_CANCEL_CLOCK_SKEW_MS) return false;
+  return taipeiDayNumber(created) === taipeiDayNumber(now)
+    || now - created <= AUTO_CANCEL_CROSS_MIDNIGHT_GRACE_MS;
 }
 
 export function isCancellableUnpaid(order: CancelOrderRecord) {
@@ -101,6 +135,26 @@ export function isCancellableUnpaid(order: CancelOrderRecord) {
   if (isOrderTerminal(order) || !CANCELLABLE_STATUSES.has(status)) return false;
   const payment = getPaymentDisplayStatus(order);
   return payment !== '已付款' && payment !== '付款處理中';
+}
+
+// LINE 關鍵字自動配對（orders 需已依時間新到舊排序）：
+// - target：今天最近一筆可申請（未付款、未可取餐）的訂單；
+// - blocking：沒有可申請訂單時，今天最近一筆還沒結束的訂單，
+//   用來解釋為什麼不能申請（已付款／付款處理中／已可取餐）。
+// 兩者都只看今天的單：舊單既不會被配對建立申請，也不會被當成
+// 「最近一筆」回覆擋住客人；今天有可申請的單時，舊的付款處理中
+// 訂單更不會擋住它。
+export function pickAutoCancelOrder(
+  orders: CancelOrderRecord[],
+  now = Date.now(),
+): { target: CancelOrderRecord | null; blocking: CancelOrderRecord | null } {
+  const recent = orders.filter((order) => isRecentAutoCancelOrder(order, now));
+  const target = recent.find(isCancellableUnpaid) || null;
+  if (target) return { target, blocking: null };
+  const blocking = recent.find(
+    (order) => !isOrderTerminal(order) && String(order.status || '').trim() !== 'completed',
+  ) || null;
+  return { target: null, blocking };
 }
 
 export async function findOwnOrders(userId: string): Promise<CancelOrderRecord[]> {
@@ -220,9 +274,12 @@ export async function createCancelRequest(input: {
       };
     }
   } else {
-    target = orders.find(isCancellableUnpaid) || null;
+    // 只配對今天的訂單；舊單（例如一直沒清掉的付款處理中訂單）
+    // 不建立申請、也不拿來回覆，沒有今天的單就回找不到。
+    const picked = pickAutoCancelOrder(orders);
+    target = picked.target;
     if (!target) {
-      const active = orders.find((order) => !isOrderTerminal(order) && String(order.status || '').trim() !== 'completed');
+      const active = picked.blocking;
       if (active && getPaymentDisplayStatus(active) === '已付款') {
         return {
           outcome: 'paid', request: null, order: active,
