@@ -79,7 +79,7 @@
         </div>
         <div class="sync" id="syncBadge"><i></i><span id="syncText">正在同步</span></div>
       </div>
-      <h1 class="page-h">營業時間<small>今天有沒有開，一眼看懂</small></h1>
+      <h1 class="page-h">Welcome to On My Gelato<small>營業時間</small></h1>
     </header>
 
     <section class="card today loading" id="todayCard" aria-live="polite">
@@ -121,7 +121,7 @@
     <p class="error-card" id="errorText" role="status" hidden></p>
     <button class="refresh" type="button" id="refreshButton">重新整理營業資訊</button>
     <p class="footnote">營業時間依台灣時間及店家 POS 設定更新；若遇臨時調整，請以置頂公告為準。</p>
-    <div class="marker">Preview 2026-12-16 營業時間新版</div>
+    <div class="marker">Preview 2026-12-16 營業時間邏輯調整</div>
   </main>
   <div class="cta-bar"><div class="cta-inner"><a class="cta secondary" href="/flavors.html">今日口味</a><a class="cta" href="/liff-v2">去點餐</a></div></div>
 
@@ -152,6 +152,28 @@
     function dateLabel(dateKey, withYear) {
       const p = rules.taipeiParts(new Date(`${dateKey}T12:00:00+08:00`));
       return `${withYear ? `${p.year}年` : ''}${p.month}月${p.day}日 ${dayNames[p.dayKey]}`;
+    }
+    const shortDayNames = { sun:'日', mon:'一', tue:'二', wed:'三', thu:'四', fri:'五', sat:'六' };
+    function todayLine(dateKey) {
+      const p = rules.taipeiParts(new Date(`${dateKey}T12:00:00+08:00`));
+      return `今日${p.month}月${p.day}日（${dayNames[p.dayKey]}）`;
+    }
+    function shortDateLine(dateKey) {
+      const p = rules.taipeiParts(new Date(`${dateKey}T12:00:00+08:00`));
+      return `${p.month}月${p.day}日（${shortDayNames[p.dayKey]}）`;
+    }
+    function nextOpeningLine(announcedClosures, excludeToday) {
+      const now = new Date();
+      const announcedClosedDates = new Set((announcedClosures || []).flatMap((item) => item.closureDates || []));
+      for (let offset = excludeToday ? 1 : 0; offset <= 21; offset += 1) {
+        const dateKey = rules.getTaipeiDateKey(now, offset);
+        const dateStatus = rules.statusForDate(currentHours, dateKey, now);
+        const hasSpecialOverride = rules.getDayHours(currentHours, dateKey).isSpecial;
+        if ((announcedClosedDates.has(dateKey) && !hasSpecialOverride) || !dateStatus.hours.open) continue;
+        if (offset === 0 && dateStatus.kind === 'closed-for-today') continue;
+        return `下次營業時間${shortDateLine(dateKey)}${dateStatus.hours.start}-${dateStatus.hours.end}`;
+      }
+      return '下次營業時間尚未排定';
     }
     function findUpcomingClosureAnnouncements(items, todayKey, now) {
       const candidates = (items || []).flatMap((item) => {
@@ -201,7 +223,7 @@
         const announcedClosed = announcedClosedDates.has(dateKey) && !hasSpecialOverride;
         if (announcedClosed || !dateStatus.hours.open) continue;
         if (offset === 0 && dateStatus.kind === 'closed-for-today') continue;
-        $('nextOpenValue').textContent = `${dateLabel(dateKey, false)} · ${timeLabel(dateStatus.hours)}`;
+        $('nextOpenValue').textContent = `下次營業時間${shortDateLine(dateKey)}${dateStatus.hours.start}-${dateStatus.hours.end}`;
         $('nextOpenNote').textContent = offset === 0
           ? dateStatus.kind === 'open-now' ? '店面目前營業中。' : '今天稍後開始營業。'
           : '歡迎於營業時間來店。';
@@ -221,7 +243,7 @@
       const now = new Date();
       const todayKey = rules.getTaipeiDateKey(now);
       const tomorrowKey = rules.getTaipeiDateKey(now, 1);
-      $('todayDate').textContent = dateLabel(todayKey, true);
+      $('todayDate').textContent = todayLine(todayKey);
       $('tomorrowDate').textContent = dateLabel(tomorrowKey, false);
       $('errorText').hidden = !(hoursFailed || announcementsFailed);
       $('errorText').textContent = hoursFailed
@@ -252,11 +274,53 @@
       const todayStatus = displayStatus(todayBase, todayNotice, true);
       const tomorrowStatus = displayStatus(tomorrowBase, tomorrowNotice, false);
       const todayCard = $('todayCard');
-      todayCard.className = `card today ${todayStatus.kind === 'open-now' || todayStatus.kind === 'not-open-yet' || todayStatus.kind === 'scheduled-open' || todayStatus.kind === 'special-open' ? 'open' : 'closed'}`;
-      $('todayEyebrow').textContent = todayStatus.kind === 'announced-closure' ? 'SPECIAL CLOSURE NOTICE' : todayStatus.hours.isSpecial ? 'SPECIAL HOURS · TODAY' : 'TODAY · STORE HOURS';
-      $('todayTitle').textContent = todayStatus.label;
-      $('todayDetail').textContent = todayStatus.detail;
-      $('todayHours').textContent = todayStatus.kind === 'announced-closure' ? `${dateLabel(todayKey, false)} · 依店休公告` : timeLabel(todayStatus.hours);
+      todayCard.className = `card today ${(todayStatus.kind === 'open-now' || todayStatus.kind === 'not-open-yet' || todayStatus.kind === 'scheduled-open' || todayStatus.kind === 'special-open') && (currentHours.shopMode || 'auto') !== 'off' ? 'open' : 'closed'}`;
+      $('todayEyebrow').textContent = todayStatus.kind === 'announced-closure' || (todayStatus.hours.isSpecial && !todayStatus.hours.open) ? 'SPECIAL CLOSURE NOTICE' : todayStatus.hours.isSpecial ? 'SPECIAL HOURS · TODAY' : 'TODAY · STORE HOURS';
+      // 店主文案邏輯：店休一天／營業中／已打烊／提前打烊
+      const shopMode = currentHours.shopMode || (currentHours.shopClosed ? 'off' : 'auto');
+      const sched = todayStatus.hours;
+      const weekly = rules.getDayHours({ ...currentHours, specialDates: undefined }, todayKey);
+      const nowMinutes = rules.taipeiParts(now).minutes;
+      const startMin = rules.toMinutes(sched.start || '13:00');
+      const endMin = rules.toMinutes(sched.end || '20:00');
+      const weeklyEndMin = rules.toMinutes(weekly.end || '20:00');
+      const withinHours = Boolean(sched.open) && nowMinutes >= startMin && nowMinutes < endMin;
+      const pastEnd = Boolean(sched.open) && nowMinutes >= endMin;
+      const specialClosed = Boolean(sched.isSpecial && !sched.open) || todayStatus.kind === 'announced-closure';
+      const weeklyClosed = !sched.open && !specialClosed;
+      const earlyClose = (withinHours && shopMode === 'off')
+        || (pastEnd && sched.isSpecial && weekly.open && endMin < weeklyEndMin && nowMinutes < weeklyEndMin);
+      const forcedOpen = shopMode === 'open' && Boolean(sched.open) && !specialClosed;
+      let headline; let detailLines; let pill;
+      if (specialClosed || weeklyClosed || (shopMode === 'off' && !pastEnd && !withinHours)) {
+        headline = '門市店休一天';
+        const reason = (sched.reason || (todayStatus.kind === 'announced-closure' ? todayStatus.detail : '') || '').trim();
+        detailLines = ['預訂系統暫停服務'];
+        if (specialClosed) detailLines.push(reason ? `特殊店休日：${reason}` : '特殊店休日');
+        else detailLines.push('固定公休');
+        detailLines.push(nextOpeningLine(allClosureNotices, true));
+        pill = '店休一天';
+      } else if (earlyClose) {
+        headline = '門市提前打烊';
+        detailLines = ['預訂系統暫停服務', nextOpeningLine(allClosureNotices, true)];
+        pill = `原訂 ${sched.start}-${sched.end}`;
+      } else if (withinHours || forcedOpen) {
+        headline = `門市營業中（${sched.start}-${sched.end}）`;
+        detailLines = shopMode === 'closed' ? ['預訂系統暫停服務'] : [];
+        pill = `營業中 · 至 ${sched.end}`;
+      } else if (pastEnd) {
+        headline = '門市已打烊';
+        detailLines = [nextOpeningLine(allClosureNotices, true)];
+        pill = `今日 ${sched.start}-${sched.end}`;
+      } else {
+        headline = `門市尚未營業（${sched.start}-${sched.end}）`;
+        detailLines = [`今日${sched.start}開始營業`];
+        pill = `今日 ${sched.start}-${sched.end}`;
+      }
+      $('todayTitle').textContent = headline;
+      $('todayDetail').textContent = detailLines.join('\n');
+      $('todayDetail').hidden = detailLines.length === 0;
+      $('todayHours').textContent = pill;
       renderDayCard(tomorrowKey, tomorrowStatus, 'tomorrowLabel', 'tomorrowDetail', 'tomorrowChip');
       $('tomorrowLabel').textContent = tomorrowStatus.label;
       $('tomorrowDetail').textContent = tomorrowStatus.kind === 'announced-closure' ? `${dateLabel(tomorrowKey, false)} · ${tomorrowStatus.detail}` : timeLabel(tomorrowStatus.hours);
@@ -287,7 +351,7 @@
       }
 
       const mode = currentHours.shopMode || (currentHours.shopClosed ? 'off' : 'auto');
-      const orderNote = mode === 'off' ? '目前線上點餐暫停；此狀態與店面實際營業時間分開顯示。' : mode === 'closed' ? '今日線上接單已截止；店面營業狀態仍依上方排程顯示。' : '';
+      const orderNote = '';
       $('orderNote').hidden = !orderNote;
       $('orderNote').textContent = orderNote;
       renderNextOpening(allClosureNotices);
