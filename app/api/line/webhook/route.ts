@@ -119,11 +119,26 @@ async function flavorsText() {
   }
 }
 
+// 「營業時間／幾點」回覆照統一文案表（2026-12-17）：標題＋說明一行＋
+// 主按鈕語意。文案由 lib/business-hours.ts getShopStatus 的
+// label/detail/ctaLabel 決定（與 LIFF 同一張表），這裡只組字：
+// 可點餐的狀態把主按鈕翻成「點下方「點餐」…」一句（quick reply 既有
+// 機制不動）；「查看營業時間／查看下次營業時間」在文字回覆裡已由說明行
+// 本身達成，不再加一句會自我循環的按鈕句。時間與店休事由各只出現一次。
+// 注意：webhook 走正式站，這支改完要合併到正式站才生效，Preview 不生效。
+function businessHoursCtaLine(ctaLabel: string) {
+  if (ctaLabel === '去點餐') return '點下方「點餐」開始點餐。';
+  if (ctaLabel === '預訂今日取餐') return '點下方「點餐」預訂今日取餐。';
+  if (ctaLabel === '預訂明日取餐') return '點下方「點餐」預訂明日取餐。';
+  return '';
+}
+
 async function businessHoursText() {
   try {
     const hours = await firebaseGet<BusinessHours | null>('businessHours');
     const status = getShopStatus(hours);
-    return `${status.label}\n${status.detail}\n\n門市：${SHOP_ADDRESS}`;
+    const ctaLine = businessHoursCtaLine(status.ctaLabel);
+    return `${status.label}\n${status.detail}\n\n${ctaLine ? `${ctaLine}\n` : ''}門市：${SHOP_ADDRESS}`;
   } catch (error) {
     console.error('[line-webhook] 讀取 businessHours 失敗', error);
     return '不好意思，現在查不到營業時間，請稍後再試。';

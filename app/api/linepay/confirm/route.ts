@@ -3,7 +3,6 @@ import { adminDatabaseRef } from '@/lib/firebase-admin';
 import { completeLinePayRefund, callLinePay, findOrderByNo, getLiffV2Url, updateOrder } from '@/lib/linepay';
 import { earnOnlineOrderPointsByUserId, reverseOrderPoints } from '@/lib/member-points';
 import { getPaymentDisplayStatus, isOrderCancelled, isOrderRefunded, isOrderRejected, isOrderTerminal } from '@/lib/order-status';
-import { buildPaymentSuccessCard, pushLineMessage } from '@/lib/line-notify';
 
 export const runtime = 'nodejs';
 
@@ -14,16 +13,6 @@ export async function GET(request: Request) {
   const returnUrl = new URL(getLiffV2Url({ tab: 'service', orderNo: orderNo || undefined }));
   returnUrl.searchParams.set('orderId', orderNo || '');
 
-  async function notifyPaymentSuccess(order: Awaited<ReturnType<typeof findOrderByNo>>) {
-    const recipientUserId = typeof order?.userId === 'string' ? order.userId.trim() : '';
-    if (!recipientUserId || order?.paymentSuccessNotifiedAt) return;
-    try {
-      await pushLineMessage(recipientUserId, buildPaymentSuccessCard(order || {}));
-      await updateOrder(order!, { paymentSuccessNotifiedAt: new Date().toISOString() });
-    } catch (notificationError) {
-      console.error('LINE Pay 已成功，但付款成功小卡推送失敗:', notificationError);
-    }
-  }
 
   // LINE Pay 付款成功即入點（冪等帳本，取消/退款自動回收）；失敗不擋回跳，
   // 之後 POS 結帳或 award-order 仍可補入，不會重複。
@@ -104,7 +93,6 @@ export async function GET(request: Request) {
     if (getPaymentDisplayStatus(order) === '已付款') {
       returnUrl.searchParams.set('payment', 'success');
       await awardPointsAfterPayment(order);
-      await notifyPaymentSuccess(order);
       return NextResponse.redirect(returnUrl);
     }
 
@@ -180,7 +168,6 @@ export async function GET(request: Request) {
     }
 
     await awardPointsAfterPayment({ ...updatedOrder, payment: '已付款', paymentStatus: 'paid' });
-    await notifyPaymentSuccess({ ...updatedOrder, payment: '已付款', paymentStatus: 'paid' });
     returnUrl.searchParams.set('payment', 'success');
     return NextResponse.redirect(returnUrl);
   } catch (error) {
@@ -193,7 +180,6 @@ export async function GET(request: Request) {
             const reconciled = await reconcileAfterConfirmError(failedOrder, String(transactionId));
             if (reconciled.state === 'paid') {
               await awardPointsAfterPayment(reconciled.order);
-              await notifyPaymentSuccess(reconciled.order);
               returnUrl.searchParams.set('payment', 'success');
               returnUrl.searchParams.set('message', '付款已完成');
             } else if (reconciled.state === 'failed') {

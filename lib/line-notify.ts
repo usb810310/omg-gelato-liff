@@ -32,7 +32,8 @@ function liffTabUrl(tab: string, orderNo?: string) {
   return getLiffV2Url({ tab, orderNo });
 }
 
-// 統一訂單小卡：成功送出訂單／接單／完成／取消／付款成功共用
+// 訂單小卡：只用於下單完成那一則（全系統唯一付費推播，一單一則）。
+// 接單/可取餐/取消/付款等狀態不再推播，客人看 LIFF 服務分頁或傳關鍵字（免費 Reply）。
 export function buildOrderCard(order: OrderCardInput) {
   const orderNo = String(order.orderNo || '—');
   const pickupNo = String(order.pickupNo || order.pickupNumber || order.pickupCode || '待分配');
@@ -89,13 +90,3 @@ export function buildOrderCard(order: OrderCardInput) {
   };
 }
 
-export function buildPaymentSuccessCard(order: OrderCardInput) {
-  return buildOrderCard({ ...order, title: '付款成功', subtitle: 'LINE Pay 已完成付款', paymentHint: '到店出示取餐號碼即可取餐' });
-}
-
-export async function pushLineTextSafe(userId: string, text: string) {
-  try { await pushLineMessage(userId, { type: 'text', text }); } catch (e) { console.error('LINE 推播失敗', e); }
-}
-export function orderCancelledText(orderNo?: string | number) {
-  return `訂單 ${orderNo || ''} 已取消，點數如已入帳將自動撤銷。`;
-}

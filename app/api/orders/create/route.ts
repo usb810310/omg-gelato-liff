@@ -79,7 +79,7 @@ export async function POST(request: Request) {
         }
       }
     }
-    let orderNo = ''; let pickupNo = ''; let paymentLabel = '現場付款'; let result: { name?: string } | null = null;
+    let orderNo = ''; let pickupNo = ''; let result: { name?: string } | null = null;
     try {
     orderNo = `WEB-${Date.now().toString(36).slice(-7).toUpperCase()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
     pickupNo = await reservePickupCode(dateKey());
@@ -88,14 +88,13 @@ export async function POST(request: Request) {
       pickupDate, pickupTime,
       userId: member?.userId || null, displayName: member?.displayName || null, pictureUrl: member?.pictureUrl || null,
       time: new Date().toISOString(), date: new Date().toISOString().slice(0, 10), items, subtotal: total, total,
-      payment: text(order.payment, 30) === 'LINE Pay' ? 'LINE Pay' : '現場付款', paymentStatus: 'unpaid',
-      paymentMethod: text(order.paymentMethod, 40) === 'ONSITE_LINEPAY' ? 'ONSITE_LINEPAY' : 'ONSITE_CASH',
-      paymentNote: text(order.paymentNote, 80), remark: text(order.remark, 240), pickupRemark: text(order.pickupRemark, 240),
+      payment: '現場付款', // 店主決定移除 LINE Pay：舊版前端送來的付款方式一律改現場付款 paymentStatus: 'unpaid',
+      paymentMethod: 'ONSITE_CASH',
+      paymentNote: '現場付款', remark: text(order.remark, 240), pickupRemark: text(order.pickupRemark, 240),
       customerNote: text(order.customerNote, 120), idempotencyKey: idemPath ? idempotencyKey : null, source: member ? 'LIFF' : 'WEB_GUEST', status: 'waiting_accept', voided: false,
       memberNo: text(order.memberNo, 40) || null, memberKey: text(order.memberKey, 120) || null, phone: text(order.phone, 30) || null,
       memberType: member ? 'line' : 'guest', pointsAwardStatus: member ? 'pending' : 'disabled', createdAt: new Date().toISOString(),
     };
-    paymentLabel = orderData.payment;
     result = await firebasePost<{ name?: string }>('orders', orderData);
     if (idemPath) await firebasePut(idemPath, { status: 'completed', orderNo, pickupNo, orderId: result?.name || null, completedAt: new Date().toISOString() }).catch(() => null);
     } catch (createError) {
@@ -103,13 +102,13 @@ export async function POST(request: Request) {
       throw createError;
     }
     if (member?.userId) {
-      // 下單成功小卡推播，失敗不擋訂單
+      // 全系統唯一一則付費推播：下單完成小卡（一單一則）。接單/可取餐/取消等狀態不推播，客人看 LIFF 或傳關鍵字（免費 Reply）。失敗不擋訂單
       try {
         await pushLineMessage(member.userId, buildOrderCard({
           orderNo, pickupNo, total, items,
           title: '成功送出訂單',
           subtitle: pickupTime ? `${pickupLabel(pickupDate, pickupTime)} 取餐` : undefined,
-          paymentHint: paymentLabel === 'LINE Pay' ? '請完成 LINE Pay 付款' : '到店現場付款，付款完成後集點',
+          paymentHint: '到店現場付款，付款完成後集點',
         }));
       } catch (e) { console.error('LINE 小卡推播失敗', e); }
     }
