@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#f7f2ec" />
+  <meta name="theme-color" content="#173f35" />
   <meta name="description" content="查看 OMG! Gelato 今日營業狀態與臨時店休公告。" />
   <title>OMG! Gelato｜營業狀態</title>
   <script type="importmap">
@@ -14,116 +14,116 @@
       }
     }
   </script>
-  <script src="/business-hours-rules.js?v=20261116-1"></script>
+  <script src="/business-hours-rules.js?v=20261216-3"></script>
   <style>
+    :root{--deep:#173f35;--deep2:#0f2e26;--paper:#f6f5f0;--card:#ffffff;--ink:#181512;--muted:#7a7268;--line:#e8ebe5;--terra:#d96f3d;--terra-soft:#fdf1ea;--green:#39734a;--green-soft:#eef6ec;--closed:#b3261e;--closed-soft:#fdecea;--amber:#a66f1d;--amber-soft:#fdf6e3}
+    *{box-sizing:border-box} html,body{margin:0;min-height:100%;background:var(--paper);color:var(--ink)}
+    body{font-family:ui-sans-serif,-apple-system,BlinkMacSystemFont,"Noto Sans TC","PingFang TC",sans-serif;-webkit-text-size-adjust:100%}
+    [hidden]{display:none!important}
+    .page{width:min(100%,480px);margin:0 auto;padding:0 14px calc(96px + env(safe-area-inset-bottom))}
+    .topbar{margin:0 -14px;padding:calc(14px + env(safe-area-inset-top)) 18px 16px;background:var(--deep);color:#fff;border-radius:0 0 24px 24px}
+    .topbar-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+    .brand{display:flex;align-items:center;gap:10px;min-width:0}
+    .logo{width:40px;height:40px;object-fit:contain;border-radius:12px;background:#fff;padding:3px}
+    .brand-title{margin:0;font-size:16px;font-weight:900;letter-spacing:-.02em}
+    .brand-sub{margin:2px 0 0;color:#cfe0d8;font-size:11px}
+    .sync{display:inline-flex;align-items:center;gap:6px;flex:none;padding:6px 10px;border:1px solid #ffffff33;border-radius:999px;color:#e6efe9;font-size:11px;font-weight:700}
+    .sync i{width:7px;height:7px;border-radius:50%;background:#eda27a}
+    .sync.online i{background:#8fd18a;box-shadow:0 0 0 4px #8fd18a33}.sync.offline i{background:#ff9a8a}
+    .page-h{margin:14px 2px 0;font-size:26px;font-weight:900;letter-spacing:-.04em}
+    .page-h small{display:block;margin-top:4px;color:#cfe0d8;font-size:12px;font-weight:600;letter-spacing:0}
+    .card{margin-top:14px;padding:18px;border:1px solid var(--line);border-radius:20px;background:var(--card);box-shadow:0 8px 22px rgba(24,21,18,.05)}
+    .kicker{margin:0;color:var(--terra);font-size:10px;font-weight:900;letter-spacing:.18em}
+    .cta-bar{position:fixed;left:0;right:0;bottom:0;z-index:5;padding:12px 14px calc(12px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--paper) 32%)}
+    .cta-inner{width:min(100%,452px);margin:0 auto;display:flex;gap:10px}
+    .cta{flex:1;display:flex;align-items:center;justify-content:center;min-height:52px;padding:0 16px;border:0;border-radius:16px;background:var(--terra);color:#fff;font-size:16px;font-weight:900;text-decoration:none;box-shadow:0 10px 22px rgba(217,111,61,.32)}
+    .cta.secondary{flex:.72;background:#fff;color:var(--deep);border:1.5px solid var(--deep);box-shadow:none}
+    .cta:active{transform:scale(.99)}
+    .footnote{margin:16px 6px 0;color:var(--muted);font-size:11px;line-height:1.6;text-align:center}
+    .marker{margin-top:6px;color:#b3aa9e;font-size:10px;text-align:center}
 
-    :root {
-      color-scheme: light;
-      --ink: #2d241f;
-      --cream: #f7f2ec;
-      --paper: #fffdf9;
-      --muted: #8a7b70;
-      --line: #eadfd5;
-      --lime: #6c8751;
-      --coral: #b85f4f;
-      --green: #39734a;
-      --amber: #a66f1d;
-      --shadow: 0 10px 26px rgba(78, 54, 36, .08);
-    }
-    * { box-sizing: border-box; }
-    html, body { margin: 0; min-height: 100%; background: var(--cream); color: var(--ink); }
-    body { padding: max(18px, env(safe-area-inset-top)) 16px max(28px, env(safe-area-inset-bottom)); font-family: -apple-system, BlinkMacSystemFont, "Noto Sans TC", "PingFang TC", sans-serif; }
-    button { font: inherit; }
-    [hidden] { display: none !important; }
-    .page { width: min(100%, 480px); margin: 0 auto; }
-    .brand-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 2px 2px 14px; }
-    .brand-name { margin: 0; color: #a36d4f; font-size: 10px; font-weight: 900; letter-spacing: .16em; }
-    .page-title { margin: 4px 0 0; color: var(--ink); font-size: 24px; line-height: 1.12; letter-spacing: -.05em; }
-    .sync-badge { display: inline-flex; align-items: center; gap: 7px; flex: 0 0 auto; padding: 7px 10px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); background: rgba(255,255,255,.72); font-size: 10px; font-weight: 800; }
-    .sync-badge i { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); }
-    .sync-badge.online i { background: #4fa563; box-shadow: 0 0 0 4px rgba(79,165,99,.12); }
-    .sync-badge.offline i { background: var(--coral); }
-    .status-panel { padding: 0; border: 0; background: transparent; box-shadow: none; }
-    .today-card { position: relative; overflow: hidden; min-height: 0; padding: 22px 20px 20px; border: 1px solid var(--line); border-left: 5px solid var(--green); border-radius: 20px; background: var(--paper); box-shadow: var(--shadow); }
-    .today-card.closed { border-left-color: var(--coral); background: #fffaf7; }
-    .today-card.loading { border-left-color: var(--amber); }
-    .today-content { position: relative; z-index: 1; }
-    .eyebrow { margin: 0 0 9px; color: var(--muted); font-size: 10px; font-weight: 900; letter-spacing: .14em; }
-    .today-date { margin: 0; color: var(--muted); font-size: 12px; font-weight: 700; }
-    .today-title { max-width: 360px; margin: 7px 0 8px; color: var(--ink); font-size: clamp(28px, 8vw, 38px); font-weight: 900; line-height: 1.08; letter-spacing: -.07em; }
-    .today-detail { max-width: 380px; margin: 0; color: #695b51; font-size: 13px; line-height: 1.55; white-space: pre-wrap; }
-    .hours-pill { display: inline-flex; align-items: center; gap: 8px; margin-top: 15px; padding: 8px 11px; border: 1px solid var(--line); border-radius: 999px; color: #594b41; background: #faf5ef; font-size: 11px; font-weight: 800; }
-    .hours-pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
-    .today-card.closed .hours-pill i { background: var(--coral); }
-    .today-card.loading .hours-pill i { background: var(--amber); }
-    .announcement-card { margin-top: 12px; padding: 15px 16px; border: 1px solid var(--line); border-radius: 18px; background: var(--paper); box-shadow: 0 7px 18px rgba(78,54,36,.05); }
-    .announcement-card.urgent { border-color: #efcfc4; background: #fff8f4; }
-    .announcement-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 7px; }
-    .announcement-kicker { color: var(--coral); font-size: 9px; font-weight: 900; letter-spacing: .12em; }
-    .announcement-badge { padding: 5px 8px; border-radius: 999px; color: #8b5a28; background: #fff0d7; font-size: 9px; font-weight: 850; }
-    .announcement-card h2 { margin: 0; color: var(--ink); font-size: 16px; line-height: 1.4; }
-    .announcement-card p { margin: 6px 0 0; color: #705f54; font-size: 12px; line-height: 1.6; white-space: pre-wrap; }
-    .sync-warning { margin-top: 9px !important; padding-top: 9px; border-top: 1px solid #edd8cf; color: #9a642c !important; font-size: 10px !important; }
-    .compact-hidden, .store-heading, .payment-card { display: none !important; }
-    .error-card { margin-top: 12px; padding: 12px 14px; border: 1px solid #efcfc4; border-radius: 15px; background: #fff8f4; color: #9a5144; font-size: 11px; line-height: 1.5; }
-    .refresh { display: block; width: 100%; margin-top: 15px; padding: 12px; border: 1px solid #dacbbf; border-radius: 999px; color: #6b574a; background: rgba(255,255,255,.65); font-size: 12px; font-weight: 850; cursor: pointer; }
-    .refresh:active { transform: scale(.99); }
-    .footer-note { margin: 15px 8px 0; color: var(--muted); font-size: 10px; line-height: 1.55; text-align: center; }
-    @media (max-width: 360px) { body { padding-right: 12px; padding-left: 12px; } .today-card { padding: 19px 16px; } }
-    @media (prefers-reduced-motion: reduce) { .refresh { transition: none; } }
+    .today{border-left:6px solid var(--green);background:var(--green-soft)}
+    .today.closed{border-left-color:var(--closed);background:var(--closed-soft)}
+    .today.loading{border-left-color:var(--amber);background:var(--amber-soft)}
+    .today-date{margin:0;color:var(--muted);font-size:13px;font-weight:700}
+    .today-title{margin:7px 0 0;font-size:30px;font-weight:900;line-height:1.12;letter-spacing:-.04em}
+    .today-detail{margin:8px 0 0;color:#4c463f;font-size:14px;line-height:1.6;white-space:pre-wrap}
+    .hours-pill{display:inline-flex;align-items:center;gap:8px;margin-top:14px;padding:8px 13px;border:1px solid var(--line);border-radius:999px;background:#fff;font-size:13px;font-weight:800}
+    .hours-pill i{width:8px;height:8px;border-radius:50%;background:var(--green)}
+    .today.closed .hours-pill i{background:var(--closed)}.today.loading .hours-pill i{background:var(--amber)}
+    .duo{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
+    .duo .card{margin-top:0;padding:15px}
+    .duo h2{margin:6px 0 0;font-size:17px;font-weight:900;letter-spacing:-.02em}
+    .duo p{margin:5px 0 0;color:var(--muted);font-size:12px;line-height:1.5}
+    .chip{display:inline-flex;margin-top:10px;padding:5px 10px;border-radius:999px;background:var(--green-soft);color:var(--green);font-size:11px;font-weight:900}
+    .chip.closed{background:var(--closed-soft);color:var(--closed)}.chip.pending{background:var(--amber-soft);color:var(--amber)}
+    .notice.urgent{border-color:#f3d3cb;background:#fff8f4}
+    .notice-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+    .notice-badge{flex:none;padding:5px 10px;border-radius:999px;background:#fff0d7;color:#8b5a28;font-size:11px;font-weight:900}
+    .notice h2{margin:8px 0 0;font-size:17px;line-height:1.4}
+    .notice p{margin:6px 0 0;color:#5d554c;font-size:13px;line-height:1.65;white-space:pre-wrap}
+    .sync-warning{margin-top:10px!important;padding-top:10px;border-top:1px solid #edd8cf;color:#9a642c!important;font-size:11px!important}
+    .order-note{margin-top:14px;padding:13px 15px;border-radius:16px;background:var(--amber-soft);color:#7a5514;font-size:13px;line-height:1.55}
+    .error-card{margin-top:14px;padding:13px 15px;border-radius:16px;background:var(--closed-soft);color:var(--closed);font-size:13px;line-height:1.55}
+    .refresh{display:block;width:100%;margin-top:14px;padding:13px;border:1px solid var(--line);border-radius:16px;background:#fff;color:#5d554c;font-size:14px;font-weight:800;cursor:pointer}
+    @media (max-width:340px){.duo{grid-template-columns:1fr}}
   </style>
 </head>
 <body>
   <main class="page">
-    <header class="brand-row">
-      <div><p class="brand-name">OMG! GELATO</p><h1 class="page-title">今日營業狀態</h1></div>
-      <div class="sync-badge" id="syncBadge"><i></i><span id="syncText">正在同步</span></div>
+    <header class="topbar">
+      <div class="topbar-row">
+        <div class="brand">
+          <img class="logo" src="https://omg-gelato79.pages.dev/logo1.png" alt="OMG! Gelato" onerror="this.style.display='none'" />
+          <div><p class="brand-title">OMG! Gelato</p><p class="brand-sub">羅東門市</p></div>
+        </div>
+        <div class="sync" id="syncBadge"><i></i><span id="syncText">正在同步</span></div>
+      </div>
+      <h1 class="page-h">Welcome to On My Gelato<small>營業時間</small></h1>
     </header>
 
-    <section class="status-panel" aria-label="營業狀況與門市資訊">
-    <section class="today-card loading" id="todayCard" aria-live="polite">
-      <div class="today-content">
-        <p class="eyebrow" id="todayEyebrow">TODAY · STORE HOURS</p>
-        <p class="today-date" id="todayDate">正在確認日期</p>
-        <h2 class="today-title" id="todayTitle">正在確認今日營業狀態</h2>
-        <p class="today-detail" id="todayDetail">請稍候，正在同步店家最新營業時間。</p>
-        <div class="hours-pill"><i></i><span id="todayHours">營業時間同步中</span></div>
-      </div>
+    <section class="card today loading" id="todayCard" aria-live="polite">
+      <p class="kicker" id="todayEyebrow">TODAY · STORE HOURS</p>
+      <p class="today-date" id="todayDate" style="margin-top:8px">正在確認日期</p>
+      <h2 class="today-title" id="todayTitle">正在確認今日營業狀態</h2>
+      <p class="today-detail" id="todayDetail">請稍候，正在同步店家最新營業時間。</p>
+      <div class="hours-pill"><i></i><span id="todayHours">營業時間同步中</span></div>
     </section>
 
-    <div class="section-heading compact-hidden"><h2>明日營業</h2><span id="tomorrowDate">—</span></div>
-    <section class="day-card compact-hidden" id="tomorrowCard" aria-live="polite">
-      <div><p class="day-name">TOMORROW</p><h2 class="day-label" id="tomorrowLabel">正在確認</h2><p class="day-detail" id="tomorrowDetail">正在同步明日營業時間。</p></div>
-      <span class="status-chip pending" id="tomorrowChip">同步中</span>
-    </section>
+    <div class="duo">
+      <section class="card" aria-live="polite">
+        <p class="kicker">TOMORROW</p>
+        <h2 id="tomorrowLabel">明日營業</h2>
+        <p><span id="tomorrowDate">—</span>・<span id="tomorrowDetail">正在同步明日營業時間。</span></p>
+        <span class="chip pending" id="tomorrowChip">同步中</span>
+      </section>
+      <section class="card" aria-live="polite">
+        <p class="kicker">NEXT OPENING</p>
+        <h2 id="nextOpenValue">下次營業</h2>
+        <p id="nextOpenNote">正在尋找下一個營業日。</p>
+      </section>
+    </div>
 
-    <section class="announcement-card urgent" id="closureNotice" aria-live="polite" hidden>
-      <div class="announcement-head"><span class="announcement-kicker">SPECIAL CLOSURE NOTICE</span><span class="announcement-badge" id="closureBadge">臨時店休公告</span></div>
+    <section class="card notice urgent" id="closureNotice" aria-live="polite" hidden>
+      <div class="notice-head"><span class="kicker">UPCOMING CLOSURE</span><span class="notice-badge" id="closureBadge">臨時店休公告</span></div>
       <h2 id="closureTitle"></h2>
       <p id="closureDetail"></p>
       <p class="sync-warning" id="closureSyncWarning" hidden></p>
     </section>
 
-    <section class="announcement-card" id="latestNotice" aria-live="polite" hidden>
-      <div class="announcement-head"><span class="announcement-kicker">LATEST ANNOUNCEMENT</span><span class="announcement-badge">最新公告</span></div>
+    <section class="card notice" id="latestNotice" aria-live="polite" hidden>
+      <div class="notice-head"><span class="kicker">LATEST ANNOUNCEMENT</span><span class="notice-badge">最新公告</span></div>
       <h2 id="announcementTitle"></h2>
       <p id="announcementDetail"></p>
     </section>
 
-    <div class="section-heading compact-hidden"><h2>下次營業</h2><span>依 POS 營業設定</span></div>
-    <section class="next-open-card compact-hidden">
-      <div><p class="next-open-label">NEXT OPENING</p><p class="next-open-value" id="nextOpenValue">同步中</p><p class="next-open-note" id="nextOpenNote">正在尋找下一個營業日。</p></div>
-      <span class="next-open-icon" aria-hidden="true">✦</span>
-    </section>
-
     <p class="order-note" id="orderNote" hidden></p>
-    <div class="section-heading store-heading"><h2>門市資訊</h2><span>付款方式</span></div>
-    <section class="payment-card compact" aria-label="門市資訊"><p>門市接受現金與 LINE Pay 付款。</p><div class="payment-methods"><span>現金</span><span>LINE Pay</span></div></section>
     <p class="error-card" id="errorText" role="status" hidden></p>
-    </section>
     <button class="refresh" type="button" id="refreshButton">重新整理營業資訊</button>
-    <p class="footer-note">營業時間依台灣時間及店家 POS 設定更新；若遇臨時調整，請以置頂公告為準。</p>
+    <p class="footnote">營業時間依台灣時間及店家 POS 設定更新；若遇臨時調整，請以置頂公告為準。</p>
+    <div class="marker">2026-12-16 營業時間邏輯調整</div>
   </main>
+  <div class="cta-bar"><div class="cta-inner"><a class="cta secondary" href="/flavors.html">今日口味</a><a class="cta" href="/liff-v2">去點餐</a></div></div>
 
   <script type="module">
     import { initializeApp, getApp, getApps } from 'firebase/app';
@@ -153,6 +153,28 @@
       const p = rules.taipeiParts(new Date(`${dateKey}T12:00:00+08:00`));
       return `${withYear ? `${p.year}年` : ''}${p.month}月${p.day}日 ${dayNames[p.dayKey]}`;
     }
+    const shortDayNames = { sun:'日', mon:'一', tue:'二', wed:'三', thu:'四', fri:'五', sat:'六' };
+    function todayLine(dateKey) {
+      const p = rules.taipeiParts(new Date(`${dateKey}T12:00:00+08:00`));
+      return `今日${p.month}月${p.day}日（${dayNames[p.dayKey]}）`;
+    }
+    function shortDateLine(dateKey) {
+      const p = rules.taipeiParts(new Date(`${dateKey}T12:00:00+08:00`));
+      return `${p.month}月${p.day}日（${shortDayNames[p.dayKey]}）`;
+    }
+    function nextOpeningLine(announcedClosures, excludeToday) {
+      const now = new Date();
+      const announcedClosedDates = new Set((announcedClosures || []).flatMap((item) => item.closureDates || []));
+      for (let offset = excludeToday ? 1 : 0; offset <= 21; offset += 1) {
+        const dateKey = rules.getTaipeiDateKey(now, offset);
+        const dateStatus = rules.statusForDate(currentHours, dateKey, now);
+        const hasSpecialOverride = rules.getDayHours(currentHours, dateKey).isSpecial;
+        if ((announcedClosedDates.has(dateKey) && !hasSpecialOverride) || !dateStatus.hours.open) continue;
+        if (offset === 0 && dateStatus.kind === 'closed-for-today') continue;
+        return `下次營業時間${shortDateLine(dateKey)}${dateStatus.hours.start}-${dateStatus.hours.end}`;
+      }
+      return '下次營業時間尚未排定';
+    }
     function findUpcomingClosureAnnouncements(items, todayKey, now) {
       const candidates = (items || []).flatMap((item) => {
         if (!item || typeof item !== 'object' || item.active === false) return [];
@@ -173,8 +195,8 @@
     }
     function displayStatus(status, notice, isToday) {
       if (!notice) return status;
-      const schedule = currentHours && currentHours.specialDates && currentHours.specialDates[notice.matchedDate];
-      if (schedule && typeof schedule === 'object') return status;
+      const schedule = currentHours ? rules.getDayHours(currentHours, notice.matchedDate) : null;
+      if (schedule && schedule.isSpecial && !schedule.open) return status;
       const content = `${notice.title || ''} ${notice.content || ''}`.trim();
       return {
         ...status,
@@ -197,11 +219,11 @@
       for (let offset = 0; offset <= 21; offset += 1) {
         const dateKey = rules.getTaipeiDateKey(now, offset);
         const dateStatus = rules.statusForDate(currentHours, dateKey, now);
-        const hasSpecialOverride = currentHours.specialDates && currentHours.specialDates[dateKey];
+        const hasSpecialOverride = rules.getDayHours(currentHours, dateKey).isSpecial;
         const announcedClosed = announcedClosedDates.has(dateKey) && !hasSpecialOverride;
         if (announcedClosed || !dateStatus.hours.open) continue;
         if (offset === 0 && dateStatus.kind === 'closed-for-today') continue;
-        $('nextOpenValue').textContent = `${dateLabel(dateKey, false)} · ${timeLabel(dateStatus.hours)}`;
+        $('nextOpenValue').textContent = `下次營業時間${shortDateLine(dateKey)}${dateStatus.hours.start}-${dateStatus.hours.end}`;
         $('nextOpenNote').textContent = offset === 0
           ? dateStatus.kind === 'open-now' ? '店面目前營業中。' : '今天稍後開始營業。'
           : '歡迎於營業時間來店。';
@@ -221,7 +243,7 @@
       const now = new Date();
       const todayKey = rules.getTaipeiDateKey(now);
       const tomorrowKey = rules.getTaipeiDateKey(now, 1);
-      $('todayDate').textContent = dateLabel(todayKey, true);
+      $('todayDate').textContent = todayLine(todayKey);
       $('tomorrowDate').textContent = dateLabel(tomorrowKey, false);
       $('errorText').hidden = !(hoursFailed || announcementsFailed);
       $('errorText').textContent = hoursFailed
@@ -229,7 +251,7 @@
         : announcementsFailed ? '公告同步中斷；營業時間仍會依 POS 排程顯示。' : '';
 
       if (!hoursLoaded || (!announcementsLoaded && !announcementsFailed)) {
-        $('todayCard').className = 'today-card loading';
+        $('todayCard').className = 'card today loading';
         $('todayEyebrow').textContent = 'TODAY · STORE HOURS';
         $('todayTitle').textContent = hoursFailed ? '營業狀態無法確認' : !hoursLoaded ? '正在確認今日營業狀態' : '正在確認最新店休公告';
         $('todayDetail').textContent = hoursFailed ? '目前無法連線到最新 POS 營業設定。' : !hoursLoaded ? '請稍候，正在同步店家最新營業時間。' : '正在同步公告，避免漏掉今天或明天的臨時店休。';
@@ -245,17 +267,60 @@
       const todayNotice = rules.findClosureAnnouncement(announcements, [todayKey], now);
       const tomorrowNotice = rules.findClosureAnnouncement(announcements, [tomorrowKey], now);
       const upcomingNotices = findUpcomingClosureAnnouncements(announcements, todayKey, now);
-      const closureNotices = [todayNotice, tomorrowNotice, ...upcomingNotices].filter((item, index, list) => item && list.findIndex((candidate) => candidate && candidate.id === item.id) === index);
+      const allClosureNotices = [todayNotice, tomorrowNotice, ...upcomingNotices].filter((item, index, list) => item && list.findIndex((candidate) => candidate && candidate.id === item.id) === index);
+      const closureNotices = allClosureNotices.filter((item) => item.matchedDate !== todayKey);
       const todayBase = rules.statusForDate(currentHours, todayKey, now);
       const tomorrowBase = rules.statusForDate(currentHours, tomorrowKey, now);
       const todayStatus = displayStatus(todayBase, todayNotice, true);
       const tomorrowStatus = displayStatus(tomorrowBase, tomorrowNotice, false);
       const todayCard = $('todayCard');
-      todayCard.className = `today-card ${todayStatus.kind === 'open-now' || todayStatus.kind === 'not-open-yet' || todayStatus.kind === 'scheduled-open' || todayStatus.kind === 'special-open' ? 'open' : 'closed'}`;
-      $('todayEyebrow').textContent = todayStatus.kind === 'announced-closure' ? 'SPECIAL CLOSURE NOTICE' : todayStatus.hours.isSpecial ? 'SPECIAL HOURS · TODAY' : 'TODAY · STORE HOURS';
-      $('todayTitle').textContent = todayStatus.label;
-      $('todayDetail').textContent = todayStatus.detail;
-      $('todayHours').textContent = todayStatus.kind === 'announced-closure' ? `${dateLabel(todayKey, false)} · 依店休公告` : timeLabel(todayStatus.hours);
+      todayCard.className = `card today ${(todayStatus.kind === 'open-now' || todayStatus.kind === 'not-open-yet' || todayStatus.kind === 'scheduled-open' || todayStatus.kind === 'special-open') && (currentHours.shopMode || 'auto') !== 'off' ? 'open' : 'closed'}`;
+      $('todayEyebrow').textContent = todayStatus.kind === 'announced-closure' || (todayStatus.hours.isSpecial && !todayStatus.hours.open) ? 'SPECIAL CLOSURE NOTICE' : todayStatus.hours.isSpecial ? 'SPECIAL HOURS · TODAY' : 'TODAY · STORE HOURS';
+      // 店主文案邏輯：店休一天／營業中／已打烊／提前打烊
+      const shopMode = currentHours.shopMode || (currentHours.shopClosed ? 'off' : 'auto');
+      const sched = todayStatus.hours;
+      const weekly = rules.getDayHours({ ...currentHours, specialDates: undefined }, todayKey);
+      const nowMinutes = rules.taipeiParts(now).minutes;
+      const startMin = rules.toMinutes(sched.start || '13:00');
+      const endMin = rules.toMinutes(sched.end || '20:00');
+      const weeklyEndMin = rules.toMinutes(weekly.end || '20:00');
+      const withinHours = Boolean(sched.open) && nowMinutes >= startMin && nowMinutes < endMin;
+      const pastEnd = Boolean(sched.open) && nowMinutes >= endMin;
+      const specialClosed = Boolean(sched.isSpecial && !sched.open) || todayStatus.kind === 'announced-closure';
+      const weeklyClosed = !sched.open && !specialClosed;
+      const earlyClose = (withinHours && shopMode === 'off')
+        || (pastEnd && sched.isSpecial && weekly.open && endMin < weeklyEndMin && nowMinutes < weeklyEndMin);
+      const forcedOpen = shopMode === 'open' && Boolean(sched.open) && !specialClosed;
+      let headline; let detailLines; let pill;
+      if (specialClosed || weeklyClosed || (shopMode === 'off' && !pastEnd && !withinHours)) {
+        headline = '門市店休一天';
+        const reason = (sched.reason || (todayStatus.kind === 'announced-closure' ? todayStatus.detail : '') || '').trim();
+        detailLines = ['預訂系統暫停服務'];
+        if (specialClosed) detailLines.push(reason ? `特殊店休日：${reason}` : '特殊店休日');
+        else detailLines.push('固定公休');
+        detailLines.push(nextOpeningLine(allClosureNotices, true));
+        pill = '店休一天';
+      } else if (earlyClose) {
+        headline = '門市提前打烊';
+        detailLines = ['預訂系統暫停服務', nextOpeningLine(allClosureNotices, true)];
+        pill = `原訂 ${sched.start}-${sched.end}`;
+      } else if (withinHours || forcedOpen) {
+        headline = `門市營業中（${sched.start}-${sched.end}）`;
+        detailLines = shopMode === 'closed' ? ['預訂系統暫停服務'] : [];
+        pill = `營業中 · 至 ${sched.end}`;
+      } else if (pastEnd) {
+        headline = '門市已打烊';
+        detailLines = [nextOpeningLine(allClosureNotices, true)];
+        pill = `今日 ${sched.start}-${sched.end}`;
+      } else {
+        headline = `門市尚未營業（${sched.start}-${sched.end}）`;
+        detailLines = [`今日${sched.start}開始營業`];
+        pill = `今日 ${sched.start}-${sched.end}`;
+      }
+      $('todayTitle').textContent = headline;
+      $('todayDetail').textContent = detailLines.join('\n');
+      $('todayDetail').hidden = detailLines.length === 0;
+      $('todayHours').textContent = pill;
       renderDayCard(tomorrowKey, tomorrowStatus, 'tomorrowLabel', 'tomorrowDetail', 'tomorrowChip');
       $('tomorrowLabel').textContent = tomorrowStatus.label;
       $('tomorrowDetail').textContent = tomorrowStatus.kind === 'announced-closure' ? `${dateLabel(tomorrowKey, false)} · ${tomorrowStatus.detail}` : timeLabel(tomorrowStatus.hours);
@@ -268,16 +333,16 @@
         const includesFutureNotice = closureNotices.some((item) => item.matchedDate !== todayKey && item.matchedDate !== tomorrowKey);
         $('closureTitle').textContent = closureNotices.length === 1
           ? (closureNotices[0].title || '臨時店休公告')
-          : includesFutureNotice ? '臨時店休公告與日期提醒' : '今日／明日臨時店休公告';
+          : includesFutureNotice ? '臨時店休公告與日期提醒' : '明日臨時店休公告';
         $('closureDetail').textContent = closureNotices.map((item) => `${dateLabel(item.matchedDate, false)}：${item.content || item.title || '店家公告臨時店休。'}`).join('\n');
         const relevantDates = new Set(closureNotices.flatMap((item) => item.closureDates || []));
-        const synced = [...relevantDates].every((dateKey) => currentHours.specialDates && currentHours.specialDates[dateKey] && currentHours.specialDates[dateKey].open === false);
+        const synced = [...relevantDates].every((dateKey) => { const d = rules.getDayHours(currentHours, dateKey); return d.isSpecial && d.open === false; });
         $('closureSyncWarning').hidden = synced;
         $('closureSyncWarning').textContent = synced ? '' : '店休公告已置頂；POS 特殊日期尚未全部同步。線上取餐請以點餐頁實際可選時段為準。';
       }
 
       const active = announcements.filter((item) => item && item.active !== false).sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
-      const closureIds = new Set(closureNotices.map((item) => item.id));
+      const closureIds = new Set(allClosureNotices.map((item) => item.id));
       const latest = active.find((item) => !closureIds.has(item.id));
       $('latestNotice').hidden = !latest;
       if (latest) {
@@ -286,22 +351,22 @@
       }
 
       const mode = currentHours.shopMode || (currentHours.shopClosed ? 'off' : 'auto');
-      const orderNote = mode === 'off' ? '目前線上點餐暫停；此狀態與店面實際營業時間分開顯示。' : mode === 'closed' ? '今日線上接單已截止；店面營業狀態仍依上方排程顯示。' : '';
+      const orderNote = '';
       $('orderNote').hidden = !orderNote;
       $('orderNote').textContent = orderNote;
-      renderNextOpening(closureNotices);
+      renderNextOpening(allClosureNotices);
     }
 
     onValue(ref(db, 'businessHours'), (snap) => {
       currentHours = snap.val() || {};
       hoursLoaded = true;
       hoursFailed = false;
-      $('syncBadge').className = 'sync-badge online';
+      $('syncBadge').className = 'sync online';
       $('syncText').textContent = '即時同步';
       render();
     }, () => {
       hoursFailed = true;
-      $('syncBadge').className = 'sync-badge offline';
+      $('syncBadge').className = 'sync offline';
       $('syncText').textContent = '同步中斷';
       render();
     });
