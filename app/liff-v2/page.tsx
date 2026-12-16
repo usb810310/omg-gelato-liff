@@ -194,7 +194,7 @@ function nextOpeningText(hours: BusinessHours, at = new Date()) {
   const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
   for (let offset = 1; offset <= 7; offset += 1) {
     const { clock, schedule } = scheduleForOffset(hours, offset, at);
-    if (!schedule.open || (schedule.isSpecial && schedule.open === false)) continue;
+    if (!schedule.open) continue;
     const [y, m, d] = clock.dateKey.split('-').map(Number);
     const weekday = weekdays[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
     return `${m}月${d}日（${weekday}）${schedule.start || '13:00'}–${schedule.end || '20:00'}`;
@@ -226,7 +226,7 @@ function shopDisplay(hours: BusinessHours | null, hoursLoaded: boolean, at = new
   if (minutes < toMinutes(start)) return { label: `今日 ${start} 開始營業`, detail: `可先預訂，${start} 後取餐`, tone: 'closed' };
   if (minutes < toMinutes(end)) return { label: '營業中', detail: `今日 ${start}–${end}`, tone: 'open' };
   const { schedule: tomorrow } = scheduleForOffset(hours, 1, at);
-  if (tomorrow.open && !(tomorrow.isSpecial && tomorrow.open === false)) {
+  if (tomorrow.open) {
     return { label: '今日已打烊', detail: `明日 ${tomorrow.start || '13:00'} 開始營業`, tone: 'closed' };
   }
   const next = nextOpeningText(hours, at);
