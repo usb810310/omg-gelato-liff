@@ -94,7 +94,7 @@ const PAGE_HEAD: Record<Tab, { kicker: string; title: string; desc: string }> = 
 // 並存 sessionStorage，登入回來（redirectUri 不能帶參數，否則與 Callback URL
 // 不符被 LINE 擋）再還原到小卡指定的分頁，還原後清除避免之後開首頁又跳舊分頁。
 const ENTRY_KEY = 'omg-liff-v2-entry';
-const BUILD_MARKER = 'Preview 2026-12-16 營業狀態特殊日期格式相容';
+const BUILD_MARKER = 'Preview 2026-12-16 個資姓氏加先生小姐';
 // 已轉移卡片移除狀態：綁 LINE userId 存 localStorage，換帳號不會誤隱藏；只隱藏已轉移卡，未轉移入口不受影響。
 const legacyCardDismissedKey = (userId: string) => `omg-liff-v2-legacy-card-dismissed:${userId}`;
 function entryParams(): { params: URLSearchParams; fromUrl: boolean } {
@@ -267,7 +267,7 @@ export default function LiffV2() {
   const [chatInput, setChatInput] = useState('');
   const [chatBusy, setChatBusy] = useState(false);
   const chatBoxRef = useRef<HTMLDivElement | null>(null);
-  const [memberForm, setMemberForm] = useState({ name: '', phone: '', birthday: '', email: '' });
+  const [memberForm, setMemberForm] = useState({ surname: '', title: '', phone: '', birthday: '', email: '' });
   const [profileReward, setProfileReward] = useState<{ points: number; claimed: boolean }>({ points: 20, claimed: false });
   const [savingProfile, setSavingProfile] = useState(false);
   const tokenRef = useRef('');
@@ -447,7 +447,14 @@ export default function LiffV2() {
         try {
           const r = await postJson('/api/member/profile', { accessToken: tokenRef.current });
           memberNo = String(r.profile?.memberNo || '');
-          setMemberForm({ name: String(r.profile?.name || ''), phone: String(r.profile?.phone || ''), birthday: String(r.profile?.birthday || ''), email: String(r.profile?.email || '') });
+          // 個資只填姓氏＋稱謂（先生/小姐）；舊全名資料預填第一字為姓氏、稱謂留待客人選，儲存後改存「陳先生」格式。
+          const savedName = String(r.profile?.name || '');
+          const titleMatch = savedName.match(/^(.+?)(先生|小姐)$/);
+          setMemberForm({
+            surname: String(r.profile?.surname || (titleMatch ? titleMatch[1] : savedName.slice(0, 1)) || ''),
+            title: String(r.profile?.title || (titleMatch ? titleMatch[2] : '') || ''),
+            phone: String(r.profile?.phone || ''), birthday: String(r.profile?.birthday || ''), email: String(r.profile?.email || ''),
+          });
           setProfileReward({ points: Number(r.rewardPoints ?? 20), claimed: Boolean(r.rewardClaimed) });
         } catch { /* 會員編號稍後同步 */ }
         if (cancelled) return;
@@ -1149,8 +1156,16 @@ export default function LiffV2() {
           <article className="card">
             {profileReward.claimed
               ? <p className="muted">個人資料已完成，回饋點數已領取。</p>
-              : <p className="muted">填補完成送 {profileReward.points} 點，還差：{[!memberForm.name && '姓名', !/^09\d{8}$/.test(memberForm.phone.replace(/[\s-]/g, '')) && '手機', !memberForm.birthday && '生日'].filter(Boolean).join('、') || '填完按儲存領取'}</p>}
-            <label className="fieldLabel">姓名<input className="input" value={memberForm.name} maxLength={40} placeholder="請輸入姓名" onChange={(e) => setMemberForm((f) => ({ ...f, name: e.target.value }))} /></label>
+              : <p className="muted">填補完成送 {profileReward.points} 點，還差：{[!memberForm.surname.trim() && '姓氏', !memberForm.title && '稱謂（先生/小姐）', !/^09\d{8}$/.test(memberForm.phone.replace(/[\s-]/g, '')) && '手機', !memberForm.birthday && '生日'].filter(Boolean).join('、') || '填完按儲存領取'}</p>}
+            <label className="fieldLabel">姓氏<input className="input" value={memberForm.surname} maxLength={4} placeholder="只填姓氏，例：陳" onChange={(e) => setMemberForm((f) => ({ ...f, surname: e.target.value }))} /></label>
+            <div className="fieldLabel">稱謂
+              <div className="chips" style={{ marginTop: 6 }}>
+                {['先生', '小姐'].map((t) => (
+                  <button key={t} type="button" aria-pressed={memberForm.title === t} className={`chip btnChip ${memberForm.title === t ? 'sel' : ''}`} onClick={() => setMemberForm((f) => ({ ...f, title: t }))}>{t}</button>
+                ))}
+              </div>
+              {memberForm.surname.trim() && memberForm.title ? <p className="muted" style={{ margin: '8px 0 0', fontWeight: 400 }}>店家會稱呼您：{memberForm.surname.trim()}{memberForm.title}</p> : null}
+            </div>
             <label className="fieldLabel">手機<input className="input" value={memberForm.phone} inputMode="tel" maxLength={20} placeholder="09xxxxxxxx" onChange={(e) => setMemberForm((f) => ({ ...f, phone: e.target.value }))} /></label>
             <label className="fieldLabel">生日<input className="input" type="date" value={memberForm.birthday} onChange={(e) => setMemberForm((f) => ({ ...f, birthday: e.target.value }))} /></label>
             <label className="fieldLabel">Email（選填）<input className="input" type="email" value={memberForm.email} maxLength={120} placeholder="選填" onChange={(e) => setMemberForm((f) => ({ ...f, email: e.target.value }))} /></label>
