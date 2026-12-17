@@ -191,9 +191,10 @@ function NavIcon({ tab, active }: { tab: Tab; active: boolean }) {
   if (tab === 'points') return active
     ? <span className="pIcon pActive"><span className="pRing">P</span></span>
     : <span className="pIcon">P</span>;
-  if (tab === 'qr') return <svg {...common}><circle cx="12" cy="12" r="8.5" /><path d="M12 7v10M15 9.2c-.6-.8-1.7-1.2-3-1.2-1.7 0-3 .9-3 2.1 0 2.9 6 1.5 6 4 0 1.2-1.3 2.1-3 2.1-1.3 0-2.4-.5-3-1.3" /></svg>;
-  if (tab === 'service') return <svg {...common}><path d="M4 16a8 8 0 0 1 16 0" /><path d="M2.5 16h19" /><path d="M12 8V6.5" /></svg>;
-  return <svg {...common}><circle cx="12" cy="8" r="3.6" /><path d="M5 20c1.4-3.2 4-4.8 7-4.8s5.6 1.6 7 4.8" /></svg>;
+  const accent = active ? '#d96f3d' : 'currentColor';
+  if (tab === 'qr') return <svg {...common} width={active ? 34 : 24} height={active ? 34 : 24}><circle cx="12" cy="12" r="8.5" /><path stroke={accent} d="M12 7v10M15 9.2c-.6-.8-1.7-1.2-3-1.2-1.7 0-3 .9-3 2.1 0 2.9 6 1.5 6 4 0 1.2-1.3 2.1-3 2.1-1.3 0-2.4-.5-3-1.3" /></svg>;
+  if (tab === 'service') return <svg {...common} width={active ? 34 : 24} height={active ? 34 : 24}><path d="M4 16a8 8 0 0 1 16 0" /><path stroke={accent} d="M2.5 16h19" /><path stroke={accent} d="M12 8V6.5" /><circle cx="12" cy="5" r="1.2" fill={accent} stroke="none" /></svg>;
+  return <svg {...common} width={active ? 34 : 24} height={active ? 34 : 24}><circle cx="12" cy="8" r="3.6" /><path stroke={accent} d="M5 20c1.4-3.2 4-4.8 7-4.8s5.6 1.6 7 4.8" /></svg>;
 }
 
 function db() {
@@ -1256,7 +1257,7 @@ export default function LiffV2() {
       {!picking && !checkoutOpen && <nav className="nav">
         {([['home', '首頁'], ['points', '點數兌換'], ['qr', '會員碼'], ['service', '服務'], ['member', '會員中心']] as [Tab, string][]).map(([key, label]) => (
           <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
-            <NavIcon tab={key} active={tab === key} />{!(key === 'home' && tab === key) && <span className="navLabel">{label}</span>}
+            <NavIcon tab={key} active={tab === key} />{tab !== key && <span className="navLabel">{label}</span>}
           </button>
         ))}
       </nav>}
@@ -1410,13 +1411,13 @@ button.chip{cursor:pointer}
 .sheetCancel{margin-top:8px;background:var(--mist);color:var(--forest)}
 .nav{position:fixed;left:14px;right:14px;margin:0 auto;bottom:calc(12px + env(safe-area-inset-bottom));max-width:430px;height:68px;box-sizing:border-box;display:flex;background:#fff;border:1px solid rgba(31,41,37,.1);border-radius:24px;padding:6px;box-shadow:var(--soft);z-index:25;-webkit-transform:translateZ(0);transform:translateZ(0)}
 .nav button{flex:1 1 0;min-width:0;height:54px;min-height:54px;border:0;background:transparent;padding:7px 2px;border-radius:16px;font-size:13px;font-weight:600;color:rgba(31,41,37,.55);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer;transition:background .2s ease,color .2s ease}
-.nav button.active{background:var(--forest);color:#fff;font-weight:700}
+.nav button.active{background:var(--mist);color:var(--forest);font-weight:700}
 .navHomeIcon{height:26px;width:auto;display:block;opacity:.55}
 .navHomeColor{height:40px;width:40px;object-fit:contain;opacity:1;background:#fff;border-radius:12px;padding:3px}
 .navLabel{white-space:nowrap;line-height:1.1}
 .pIcon{width:25px;height:25px;flex:none;border:2px solid rgba(31,41,37,.45);border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:800;line-height:1;color:rgba(31,41,37,.55)}
-.pIcon.pActive{background:var(--terracotta);border-color:var(--terracotta);color:#fff}
-.pRing{width:19px;height:19px;border:1.6px solid #fff;border-radius:50%;display:grid;place-items:center;font-size:11px}
+.pIcon.pActive{width:38px;height:38px;background:var(--terracotta);border-color:var(--terracotta);color:#fff}
+.pRing{width:29px;height:29px;border:1.6px solid #fff;border-radius:50%;display:grid;place-items:center;font-size:15px}
 .highlight{outline:3px solid var(--terracotta);outline-offset:2px;background:#fdf1ea}
 .successSheet{text-align:center;padding-top:18px}
 .successTitle{font-size:28px;margin:8px 0 14px}
