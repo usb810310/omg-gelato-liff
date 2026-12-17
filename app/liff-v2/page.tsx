@@ -311,6 +311,7 @@ export default function LiffV2() {
 
   const shop = useMemo(() => getShopStatus(hours, new Date(now), announcements), [hours, now, announcements]);
   const balance = Math.max(0, points?.balance ?? 0);
+  const balanceLabel = points ? String(balance) : '—'; // 載入前不假裝 0 點
   // 總點數一直累積、不封頂不歸零；進度條以 100 點為一循環顯示目前段
   // （餘數/100），兌換扣點後餘額保留，下方券依各自成本判斷可否兌換。
   const segmentPoints = balance % 100;
@@ -959,9 +960,9 @@ export default function LiffV2() {
           <article className="pointsCard">
             {legacyCard?.transferred && <span className="transferWatermark" aria-hidden="true">轉移Get</span>}
             <p className="pointsKicker">MY POINTS</p>
-            <div className="balanceRow"><span className="balance">{balance}</span><span className="balanceUnit">點</span></div>
+            <div className="balanceRow"><span className="balance">{balanceLabel}</span><span className="balanceUnit">點</span></div>
             <div className="progress" role="img" aria-label={`目前進度 ${segmentPoints} / 100 點`}><span style={{ width: `${segmentPoints}%` }} /></div>
-            <p className="pointsHint">{`目前進度 ${segmentPoints} / 100 點`}</p>
+            <p className="pointsHint">{points ? `目前進度 ${segmentPoints} / 100 點` : '點數載入中…'}</p>
           </article>
           {!(legacyCard?.transferred && legacyCardDismissed) && (<>
           <h2>舊集點卡轉移</h2>
@@ -1035,7 +1036,7 @@ export default function LiffV2() {
               )}
             </article>))}</>}
           <h2>點數紀錄</h2>
-          {entries.length ? entries.map(([id, e]) => (
+          {!points ? <p className="muted">點數紀錄載入中…</p> : entries.length ? entries.map(([id, e]) => (
             <article key={id} className="card row"><span>{e.sourceLabel || e.type || '點數異動'}{e.orderNo ? `・${e.orderNo}` : ''}{e.createdAt ? <span className="muted">・{formatEventTime(eventTime(e.createdAt))}</span> : null}</span>
               <strong className={Number(e.delta) >= 0 ? 'plus' : 'minus'}>{Number(e.delta) >= 0 ? '+' : ''}{e.delta}</strong></article>
           )) : <p className="muted">尚無點數紀錄</p>}
@@ -1049,7 +1050,7 @@ export default function LiffV2() {
             <p className="muted">{profile?.memberNo ? `會員編號 ${profile.memberNo}・` : ''}{qrLeft} 秒後自動刷新</p>
             {qrUsedAt ? <p className="scanPrompt">✓ 已核銷，點數入帳請看點數紀錄</p>
               : qrScannedAt ? <p className="scanPrompt">✓ 店員已掃描，結帳完成後點數自動入帳</p> : null}
-            <p><strong>{balance} 點</strong></p>
+            <p><strong>{balanceLabel} 點</strong></p>
             <button className="btn" onClick={() => void loadQr()}>立即刷新</button>
           </article>
           <p className="muted">出示給店員掃碼，同一碼可用於集點、兌換券核銷與取餐。</p>
@@ -1127,7 +1128,7 @@ export default function LiffV2() {
             {profile?.pictureUrl && <img className="avatar" src={profile.pictureUrl} alt="" width={72} height={72} />}
             <h2>{profile?.displayName || '會員'}</h2>
             <p className="muted">{profile?.memberNo ? `會員編號 ${profile.memberNo}` : ''}</p>
-            <p><strong>{balance} 點</strong>・兌換券 {vouchers.length} 張・訂單 {orders.length} 筆</p>
+            <p><strong>{balanceLabel} 點</strong>・兌換券 {vouchers.length} 張・訂單 {orders.length} 筆</p>
           </article>
           <h2>個人資料</h2>
           <article className="card">
@@ -1340,7 +1341,8 @@ html,body{background:#f6f5f0}
 .submitBtn{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(94px + env(safe-area-inset-bottom));z-index:24;width:min(394px,calc(100vw - 36px));min-height:52px;margin-top:0;box-shadow:0 12px 30px rgba(217,111,61,.35)}
 .submitBtn:disabled{opacity:.75}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
-.flavorChips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:6px;margin:0 -18px;padding-left:18px;padding-right:18px;scrollbar-width:none}
+.flavorChips{flex-wrap:nowrap;align-items:center;min-height:50px;overflow-x:auto;padding-bottom:6px;margin:0 -18px;padding-left:18px;padding-right:18px;scrollbar-width:none}
+.flavorChips .muted{margin:0}
 .flavorChips::-webkit-scrollbar{display:none}
 .chip{display:inline-flex;align-items:center;min-height:44px;background:#fff;border:1px solid rgba(31,41,37,.12);border-radius:999px;padding:9px 15px;font-size:15px;white-space:nowrap;line-height:1.3;color:var(--ink)}
 .flavorChips .chip{flex:none}
@@ -1453,7 +1455,7 @@ button.chip{cursor:pointer}
 .noticeItemBody .muted{font-size:13px}
 .noticeTime{flex:none;color:rgba(31,41,37,.45);font-size:13px;white-space:nowrap}
 .scanPrompt{display:inline-block;background:var(--mist);color:var(--forest);font-weight:700;border-radius:999px;padding:9px 16px;margin:10px 0 0;font-size:15px;line-height:1.4}
-.statusLine{display:flex;align-items:center;gap:8px;margin:10px 2px 14px;font-size:14px;line-height:1.5;color:#6f655a}
+.statusLine{display:flex;align-items:center;gap:8px;min-height:21px;margin:10px 2px 14px;font-size:14px;line-height:1.5;color:#6f655a}
 .statusDot{flex:none;width:9px;height:9px;border-radius:50%}
 .dotOpen{background:#2e7d4f}.dotSoon{background:var(--terracotta)}.dotPaused{background:#d96f3d}.dotClosed{background:#b8b0a4}.dotLoading{background:#d8d2c6}
 .bottomBar{position:fixed;left:14px;right:14px;margin:0 auto;bottom:calc(90px + env(safe-area-inset-bottom));z-index:24;max-width:402px;box-sizing:border-box;-webkit-transform:translateZ(0);transform:translateZ(0);display:flex;align-items:center;gap:12px;background:#1c1917;color:#fff;border-radius:999px;padding:8px 8px 8px 22px;box-shadow:0 16px 36px rgba(28,25,23,.35)}

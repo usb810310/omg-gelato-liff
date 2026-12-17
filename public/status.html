@@ -14,6 +14,7 @@
       }
     }
   </script>
+  <link rel="preload" as="image" href="https://omg-gelato79.pages.dev/logo1.png" />
   <script src="/business-hours-rules.js?v=20261216-3"></script>
   <style>
     :root{--deep:#173f35;--deep2:#0f2e26;--paper:#f6f5f0;--card:#ffffff;--ink:#181512;--muted:#7a7268;--line:#e8ebe5;--terra:#d96f3d;--terra-soft:#fdf1ea;--green:#39734a;--green-soft:#eef6ec;--closed:#b3261e;--closed-soft:#fdecea;--amber:#a66f1d;--amber-soft:#fdf6e3}
@@ -24,7 +25,7 @@
     .topbar{margin:0 -14px;padding:calc(9px + env(safe-area-inset-top)) 18px 9px;background:var(--deep);color:#fff;border-radius:0 0 18px 18px}
     .topbar-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
     .brand{display:flex;align-items:center;gap:10px;min-width:0}
-    .logo{width:32px;height:32px;object-fit:contain;border-radius:12px;background:#fff;padding:3px}
+    .logo{flex:none;width:32px;height:32px;object-fit:contain;border-radius:12px;background:#fff;padding:3px}
     .brand-title{margin:0;font-size:15px;font-weight:900;letter-spacing:-.02em}
     .brand-sub{margin:2px 0 0;color:#cfe0d8;font-size:11px}
     .page-h{margin:16px 2px 0;font-size:24px;font-weight:900;letter-spacing:-.04em;color:var(--ink)}
@@ -45,10 +46,10 @@
     .today.loading,.today.paused{border-left-color:var(--amber);background:var(--amber-soft)}
     .today-date{margin:0;color:var(--muted);font-size:13px;font-weight:700}
     .today-title{margin:7px 0 0;font-size:clamp(24px,7vw,30px);font-weight:900;line-height:1.12;letter-spacing:-.04em;white-space:nowrap}
-    .today-detail{margin:8px 0 0;color:#4c463f;font-size:14px;line-height:1.6;white-space:pre-wrap}
+    .today-detail{margin:8px 0 0;min-height:3.2em;color:#4c463f;font-size:14px;line-height:1.6;white-space:pre-wrap}
     .duo{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
-    .duo .card{margin-top:0;padding:15px}
-    .duo h2{margin:6px 0 0;font-size:17px;font-weight:900;letter-spacing:-.02em;line-height:1.45}
+    .duo .card{margin-top:0;padding:15px;min-height:150px}
+    .duo h2{margin:6px 0 0;min-height:2.9em;font-size:17px;font-weight:900;letter-spacing:-.02em;line-height:1.45}
     .duo h2 .line{display:block;white-space:nowrap}
     .duo p{margin:5px 0 0;color:var(--muted);font-size:12px;line-height:1.5}
     .chip{display:inline-flex;margin-top:10px;padding:5px 10px;border-radius:999px;background:var(--green-soft);color:var(--green);font-size:11px;font-weight:900;white-space:nowrap}
@@ -70,7 +71,7 @@
     <header class="topbar">
       <div class="topbar-row">
         <div class="brand">
-          <img class="logo" src="https://omg-gelato79.pages.dev/logo1.png" alt="OMG! Gelato" onerror="this.style.display='none'" />
+          <img class="logo" src="https://omg-gelato79.pages.dev/logo1.png" alt="OMG! Gelato" width="32" height="32" fetchpriority="high" onerror="this.style.visibility='hidden'" />
           <div><p class="brand-title">OMG! Gelato</p><p class="brand-sub">羅東門市</p></div>
         </div>
       </div>
@@ -81,7 +82,7 @@
       <p class="kicker" id="todayEyebrow">TODAY · STORE HOURS</p>
       <p class="today-date" id="todayDate" style="margin-top:8px">—</p>
       <h2 class="today-title" id="todayTitle">載入中…</h2>
-      <p class="today-detail" id="todayDetail" hidden></p>
+      <p class="today-detail" id="todayDetail">正在確認今日營業狀態…</p>
     </section>
 
     <div class="duo">
@@ -93,8 +94,8 @@
       </section>
       <section class="card" id="nextOpeningCard" aria-live="polite">
         <p class="kicker">NEXT OPENING</p>
-        <h2 id="nextOpenValue">下次營業</h2>
-        <p id="nextOpenNote">正在尋找下一個營業日。</p>
+        <h2 id="nextOpenValue"><span class="line">下次營業</span><span class="line">同步中</span></h2>
+        <p id="nextOpenNote">正在取得 POS 營業設定。</p>
       </section>
     </div>
 
@@ -299,19 +300,22 @@
       element.className = `chip ${kind || ''}`.trim();
     }
     function renderDetailLines(element, lines) {
-      element.hidden = !lines.length;
-      element.innerHTML = lines.map((line) => escapeHtml(line).replace(/(\d{1,2}:\d{2}–\d{1,2}:\d{2})/g, '<span class="nowrap">$1</span>')).join('<br />');
+      element.hidden = false;
+      element.innerHTML = (lines.length ? lines : ['\u00a0']).map((line) => escapeHtml(line).replace(/(\d{1,2}:\d{2}–\d{1,2}:\d{2})/g, '<span class="nowrap">$1</span>')).join('<br />');
     }
     function setCta(state) {
       const cta = $('orderCta');
       // 本頁就是營業時間頁：「查看營業時間／下次營業」按鈕在自己身上多餘，
       // 只留查看口味；可訂餐時才顯示去點餐／預訂今日取餐。
       const selfReferential = /查看(下次)?營業時間/.test(state.ctaText || '');
-      cta.hidden = selfReferential;
-      if (selfReferential) return;
-      cta.textContent = state.ctaText;
-      cta.classList.toggle('disabled', state.ctaDisabled);
-      if (state.ctaDisabled) { cta.removeAttribute('href'); cta.setAttribute('aria-disabled', 'true'); }
+      // 載入前後按鈕數/尺寸不變：店休等狀態右鈕不消失，改停用說明（避免跳版）
+      cta.hidden = false;
+      cta.textContent = selfReferential
+        ? (state.key === 'paused' ? '暫停接單中' : '今日無法線上訂購')
+        : state.ctaText;
+      const disabled = selfReferential || state.ctaDisabled;
+      cta.classList.toggle('disabled', disabled);
+      if (disabled) { cta.removeAttribute('href'); cta.setAttribute('aria-disabled', 'true'); }
       else { cta.href = state.ctaHref; cta.removeAttribute('aria-disabled'); }
     }
     function renderNextOpening(info, stateKey) {
@@ -348,11 +352,11 @@
         $('todayCard').className = 'card today loading';
         $('todayEyebrow').textContent = 'TODAY · STORE HOURS';
         $('todayTitle').textContent = '載入中…';
-        renderDetailLines($('todayDetail'), []);
+        renderDetailLines($('todayDetail'), ['正在確認今日營業狀態…']);
         $('tomorrowLabel').textContent = '明日營業';
         $('tomorrowDetail').textContent = '—';
         setChip($('tomorrowChip'), '同步中', 'pending');
-        $('nextOpenValue').textContent = '同步中';
+        $('nextOpenValue').innerHTML = '<span class="line">下次營業</span><span class="line">同步中</span>';
         $('nextOpenNote').textContent = '正在取得 POS 營業設定。';
         setCta(computeShopState(null, now));
         return;
@@ -365,7 +369,7 @@
         $('tomorrowLabel').textContent = '明日營業';
         $('tomorrowDetail').textContent = '—';
         setChip($('tomorrowChip'), '無法確認', 'pending');
-        $('nextOpenValue').textContent = '無法確認';
+        $('nextOpenValue').innerHTML = '<span class="line">下次營業</span><span class="line">無法確認</span>';
         $('nextOpenNote').textContent = '請稍後重新整理。';
         setCta({ ctaText:'暫時無法確認', ctaHref:'', ctaDisabled:true });
         return;
@@ -428,11 +432,15 @@
       $('orderNote').hidden = true;
       $('orderNote').textContent = '';
       const nextInfo = nextOpeningInfo(currentHours, now, allClosureNotices, false);
-      renderNextOpening(nextInfo, state.key);
-      // 明日營業與下次營業同日同時只留一個（明日卡），不重複顯示
+      // 明日即下次營業時右卡不消失（載入前後同版型），改說明當天現做，不重複日期時間
       const duplicateNext = Boolean(nextInfo && nextInfo.dateKey === tomorrowKey);
-      $('nextOpeningCard').hidden = duplicateNext;
-      document.querySelector('.duo').style.gridTemplateColumns = duplicateNext ? '1fr' : '';
+      $('nextOpeningCard').hidden = false;
+      if (duplicateNext) {
+        $('nextOpenValue').innerHTML = '<span class="line">明日口味</span><span class="line">當天公布</span>';
+        $('nextOpenNote').textContent = '冰淇淋當天現做，公布後才能訂購。';
+      } else {
+        renderNextOpening(nextInfo, state.key);
+      }
     }
 
     onValue(ref(db, 'businessHours'), (snap) => {

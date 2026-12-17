@@ -13,6 +13,7 @@
       }
     }
   </script>
+  <link rel="preload" as="image" href="https://omg-gelato79.pages.dev/logo1.png" />
   <script src="/business-hours-rules.js?v=20261216-3"></script>
   <style>
     :root{--deep:#173f35;--deep2:#0f2e26;--paper:#f6f5f0;--card:#ffffff;--ink:#181512;--muted:#7a7268;--line:#e8ebe5;--terra:#d96f3d;--terra-soft:#fdf1ea;--green:#39734a;--green-soft:#eef6ec;--closed:#b3261e;--closed-soft:#fdecea;--amber:#a66f1d;--amber-soft:#fdf6e3}
@@ -23,7 +24,7 @@
     .topbar{margin:0 -14px;padding:calc(9px + env(safe-area-inset-top)) 18px 9px;background:var(--deep);color:#fff;border-radius:0 0 18px 18px}
     .topbar-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
     .brand{display:flex;align-items:center;gap:10px;min-width:0}
-    .logo{width:32px;height:32px;object-fit:contain;border-radius:12px;background:#fff;padding:3px}
+    .logo{flex:none;width:32px;height:32px;object-fit:contain;border-radius:12px;background:#fff;padding:3px}
     .brand-title{margin:0;font-size:15px;font-weight:900;letter-spacing:-.02em}
     .brand-sub{margin:2px 0 0;color:#cfe0d8;font-size:11px}
     .page-h{margin:16px 2px 0;font-size:24px;font-weight:900;letter-spacing:-.04em;color:var(--ink)}
@@ -48,11 +49,11 @@
     .status-dot{width:9px;height:9px;border-radius:50%;background:currentColor}
     .status-date{color:var(--muted);font-size:12px;font-weight:700}
     .status-main{display:block;margin:8px 0 0;font-size:clamp(22px,6.5vw,28px);font-weight:900;letter-spacing:-.04em;white-space:nowrap}
-    .status-detail{margin:6px 0 0;color:#4c463f;font-size:14px;line-height:1.55}
+    .status-detail{margin:6px 0 0;min-height:3.1em;color:#4c463f;font-size:14px;line-height:1.55}
     .menu-head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px}
     .menu-head h2{margin:5px 0 0;font-size:22px;font-weight:900;letter-spacing:-.03em}
-    .count-pill{flex:none;padding:6px 11px;border-radius:999px;background:var(--terra-soft);color:var(--terra);font-size:12px;font-weight:900}
-    .flavor-list{margin-top:14px;display:flex;flex-direction:column}
+    .count-pill{flex:none;min-width:76px;text-align:center;padding:6px 11px;border-radius:999px;background:var(--terra-soft);color:var(--terra);font-size:12px;font-weight:900}
+    .flavor-list{margin-top:14px;min-height:212px;display:flex;flex-direction:column}
     .flavor-row{display:flex;align-items:center;gap:13px;padding:13px 2px;border-top:1px solid var(--line)}
     .flavor-row:first-child{border-top:0;padding-top:4px}
     .scoop{flex:none;width:44px;height:44px;border-radius:50%;background:var(--flavor,#d9b19a);box-shadow:inset -7px -9px 0 rgba(0,0,0,.10),inset 6px 7px 0 rgba(255,255,255,.35)}
@@ -63,7 +64,7 @@
     .flavor-row.sold{opacity:.55}.flavor-row.sold .scoop{filter:grayscale(.85)}
     .flavor-row.sold .flavor-state{background:#efede9;color:#8a8378}
     .flavor-state.neutral{background:#efede9;color:#6b6459}
-    .empty{padding:30px 12px;color:var(--muted);text-align:center;font-size:14px;line-height:1.6}
+    .empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:30px 12px;color:var(--muted);text-align:center;font-size:14px;line-height:1.6}
     .empty b{display:block;margin-bottom:4px;color:var(--ink);font-size:16px}
   </style>
 </head>
@@ -72,7 +73,7 @@
     <header class="topbar">
       <div class="topbar-row">
         <div class="brand">
-          <img class="logo" src="https://omg-gelato79.pages.dev/logo1.png" alt="OMG! Gelato" onerror="this.style.display='none'" />
+          <img class="logo" src="https://omg-gelato79.pages.dev/logo1.png" alt="OMG! Gelato" width="32" height="32" fetchpriority="high" onerror="this.style.visibility='hidden'" />
           <div><h2 class="brand-title" id="brandTitle">OMG! Gelato</h2><p class="brand-sub" id="brandSubtitle">每日新鮮口味公告</p></div>
         </div>
       </div>
@@ -82,7 +83,7 @@
     <section class="card status loading" id="shopStatus" aria-live="polite">
       <div class="status-top"><span class="status-kicker"><i class="status-dot"></i>今日營業狀態</span><span class="status-date" id="statusDate">—</span></div>
       <strong class="status-main" id="statusLabel">載入中…</strong>
-      <p class="status-detail" id="statusDetail" hidden></p>
+      <p class="status-detail" id="statusDetail">正在確認今日營業狀態…</p>
     </section>
 
     <section class="card" aria-label="今日口味清單">
@@ -269,8 +270,8 @@
       return `${p.month}月${p.day}日 ${dayNames[p.dayKey] || ''}`;
     }
     function renderDetailLines(element, lines) {
-      element.hidden = !lines.length;
-      element.innerHTML = lines.map((line) => escapeHtml(line).replace(/(\d{1,2}:\d{2}–\d{1,2}:\d{2})/g, '<span class="nowrap">$1</span>')).join('<br />');
+      element.hidden = false;
+      element.innerHTML = (lines.length ? lines : ['\u00a0']).map((line) => escapeHtml(line).replace(/(\d{1,2}:\d{2}–\d{1,2}:\d{2})/g, '<span class="nowrap">$1</span>')).join('<br />');
     }
     function setCta(state) {
       const cta = $('orderCta');
@@ -286,7 +287,7 @@
         status.className = 'card status loading';
         $('statusDate').textContent = '—';
         $('statusLabel').textContent = '載入中…';
-        renderDetailLines($('statusDetail'), []);
+        renderDetailLines($('statusDetail'), ['正在確認今日營業狀態…']);
         setCta(computeShopState(null, new Date()));
         return;
       }
