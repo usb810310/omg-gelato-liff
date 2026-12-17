@@ -182,16 +182,6 @@ function pickupDayAvailable(hours: BusinessHours | null, day: PickupDay, at = ne
   return pickupSlots(hours, day, at, announcements).some((s) => !s.disabled) || (day === 'today' && canImmediatePickup(hours, at, announcements));
 }
 
-// ---- 首頁通知卡（2026-12-17 店主定案）----
-// 店休公告不要塞在綠色頁首每頁提示。頁首回到 logo＋店名＋鈴鐺；只有
-// 臨時店休／公休／暫停接單時，首頁最上方跳一張像推播通知的浮動小卡，
-// 可關閉、當天不再跳（key 含日期＋狀態內容，隔天或新公告再出現）。
-// 營業中／尚未營業／已打烊是日常狀態，不跳卡避免天天煩客人。
-const NOTICE_CARD_KINDS = new Set(['special-closed']); // 通知卡只跳臨時店休；公休/暫停用狀態行+底部條，避免重複提示
-function statusNoticeKey(dateKey: string, kind: string, label: string, detail: string) {
-  return `omg-liff-v2-status-notice-dismissed:${dateKey}:${kind}:${label}:${detail}`;
-}
-
 function NavIcon({ tab, active }: { tab: Tab; active: boolean }) {
   const common = { width: 24, height: 24, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true };
   if (tab === 'home') return <svg {...common}><path d="M3 11.5 12 4l9 7.5" /><path d="M5.5 10v9h13v-9" /><path d="M9.5 19v-5h5v5" /></svg>;
@@ -260,8 +250,6 @@ export default function LiffV2() {
   const [qrScannedAt, setQrScannedAt] = useState(0);
   const [qrUsedAt, setQrUsedAt] = useState(0);
   const [noticesOpen, setNoticesOpen] = useState(false);
-  const [noticeDismissedKey, setNoticeDismissedKey] = useState(''); // 已關閉的通知卡 key（讀 localStorage 後才顯示，避免閃現）
-  const [noticeCheckedKey, setNoticeCheckedKey] = useState('');
   const [noticesSeenAt, setNoticesSeenAt] = useState(0);
   const seenPointsRef = useRef<Set<string> | null>(null);
   const seenOrdersRef = useRef<Map<string, string> | null>(null);
@@ -321,22 +309,6 @@ export default function LiffV2() {
   }, []);
 
   const shop = useMemo(() => getShopStatus(hours, new Date(now), announcements), [hours, now, announcements]);
-  // 通知卡：只在首頁、只在店休／公休／暫停接單時出現；載入中不跳。
-  const noticeCard = hoursLoaded && NOTICE_CARD_KINDS.has(shop.kind)
-    ? { title: shop.label, detail: shop.detail, key: statusNoticeKey(taipeiClock(0, new Date(now)).dateKey, shop.kind, shop.label, shop.detail) }
-    : null;
-  const showNoticeCard = Boolean(noticeCard && noticeCheckedKey === noticeCard.key && noticeDismissedKey !== noticeCard.key);
-  useEffect(() => {
-    if (!noticeCard) return;
-    try { if (localStorage.getItem(noticeCard.key) === '1') setNoticeDismissedKey(noticeCard.key); } catch { /* ignore */ }
-    setNoticeCheckedKey(noticeCard.key);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [noticeCard?.key]);
-  const dismissNoticeCard = () => {
-    if (!noticeCard) return;
-    setNoticeDismissedKey(noticeCard.key);
-    try { localStorage.setItem(noticeCard.key, '1'); } catch { /* ignore */ }
-  };
   const balance = Math.max(0, points?.balance ?? 0);
   // 總點數一直累積、不封頂不歸零；進度條以 100 點為一循環顯示目前段
   // （餘數/100），兌換扣點後餘額保留，下方券依各自成本判斷可否兌換。
@@ -918,17 +890,6 @@ export default function LiffV2() {
             <span className={`statusDot ${!hoursLoaded ? 'dotLoading' : shop.kind === 'open' ? 'dotOpen' : shop.kind === 'before-open' ? 'dotSoon' : shop.kind === 'after-close' || shop.kind === 'unknown' ? 'dotClosed' : 'dotPaused'}`} aria-hidden="true" />
             <span>{!hoursLoaded ? '確認營業時間中…' : `${shop.label}${shop.detail ? `・${shop.detail}` : ''}`}</span>
           </p>
-          {showNoticeCard && noticeCard && (
-            <div className="statusNotice" role="status" aria-label={`${noticeCard.title}，${noticeCard.detail}`}>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img className="statusNoticeLogo" src={OMG_LOGO} alt="" />
-              <span className="statusNoticeBody">
-                <span className="statusNoticeTop"><strong>{noticeCard.title}</strong><span className="statusNoticeTime">現在</span></span>
-                <span className="statusNoticeDetail">{noticeCard.detail}</span>
-              </span>
-              <button type="button" className="statusNoticeClose" aria-label="關閉公告" onClick={dismissNoticeCard}>×</button>
-            </div>
-          )}
           <nav className="catNav" aria-label="點餐分類">
             <button type="button" onClick={() => document.getElementById('omg-flavors')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>今日口味</button>
             <button type="button" onClick={() => document.getElementById('omg-order')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>線上點餐</button>
@@ -1316,15 +1277,6 @@ html,body{background:#f6f5f0}
 .tabTop>.card:first-child,.tabTop>.pointsCard:first-child{margin-top:0}
 .brandName{display:flex;align-items:baseline;gap:8px;white-space:nowrap}.brandName strong{font-size:20px;font-weight:800;letter-spacing:.04em;color:#6f655a}.brandSub{font-size:16px;font-weight:400;color:#9a8f83}
 .pageHeadSpacer{flex:1 1 auto}
-.statusNotice{display:flex;align-items:flex-start;gap:12px;background:#fff;border:1px solid rgba(31,41,37,.06);border-radius:20px;padding:14px 8px 14px 14px;margin-bottom:14px;box-shadow:0 12px 32px rgba(31,41,37,.14);animation:noticeIn .28s ease-out}
-@keyframes noticeIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
-.statusNoticeLogo{width:40px;height:40px;flex:none;object-fit:contain;background:var(--mist);border-radius:12px;padding:4px}
-.statusNoticeBody{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px;padding-top:1px}
-.statusNoticeTop{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
-.statusNoticeTop strong{font-size:16px;font-weight:800;line-height:1.35;color:var(--ink)}
-.statusNoticeTime{flex:none;font-size:13px;color:rgba(31,41,37,.45)}
-.statusNoticeDetail{font-size:14px;line-height:1.5;color:rgba(31,41,37,.62)}
-.statusNoticeClose{flex:none;width:44px;height:44px;min-height:44px;margin:-8px -2px 0 0;border:0;border-radius:999px;background:transparent;color:rgba(31,41,37,.45);font-size:22px;line-height:1;cursor:pointer;padding:0}
 .orderHint{margin:-4px 0 12px;font-size:14px;font-weight:600;color:var(--terracotta)}
 .catNav{position:sticky;top:0;z-index:15;display:flex;gap:24px;overflow-x:auto;margin:0 -18px;padding:0 18px;background:rgba(246,245,240,.95);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid rgba(31,41,37,.1);scrollbar-width:none}
 .catNav::-webkit-scrollbar{display:none}
