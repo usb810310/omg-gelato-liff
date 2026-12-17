@@ -187,7 +187,7 @@ function pickupDayAvailable(hours: BusinessHours | null, day: PickupDay, at = ne
 // 臨時店休／公休／暫停接單時，首頁最上方跳一張像推播通知的浮動小卡，
 // 可關閉、當天不再跳（key 含日期＋狀態內容，隔天或新公告再出現）。
 // 營業中／尚未營業／已打烊是日常狀態，不跳卡避免天天煩客人。
-const NOTICE_CARD_KINDS = new Set(['special-closed', 'regular-closed', 'paused']);
+const NOTICE_CARD_KINDS = new Set(['special-closed']); // 通知卡只跳臨時店休；公休/暫停用狀態行+底部條，避免重複提示
 function statusNoticeKey(dateKey: string, kind: string, label: string, detail: string) {
   return `omg-liff-v2-status-notice-dismissed:${dateKey}:${kind}:${label}:${detail}`;
 }
@@ -852,11 +852,11 @@ export default function LiffV2() {
       {tab === 'home' && (<header className="pageHead">
         <div className="pageHeadRow">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img className="brandLogo" src={OMG_LOGO} alt="OMG! On My Gelato" />
-          <span className="brandName">OMG! Gelato</span>
+          <img className="brandLogo" src={OMG_LOGO} alt="OMG On My Gelato" />
+          <span className="brandName"><strong>OMG</strong><span className="brandSub">On My Gelato</span></span>
           <span className="pageHeadSpacer" />
           <button type="button" className="bellBtn" aria-label={unreadNotices ? `事件通知，${unreadNotices} 封未讀` : '事件通知'} onClick={openNotices}>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9" /><path d="M10 20a2.2 2.2 0 0 0 4 0" /></svg>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9" /><path d="M10 20a2.2 2.2 0 0 0 4 0" /></svg><span>通知</span>
             {unreadNotices > 0 && <span className="bellBadge">{unreadNotices > 9 ? '9+' : unreadNotices}</span>}
           </button>
         </div>
@@ -913,7 +913,11 @@ export default function LiffV2() {
       )}
 
       {tab === 'home' && (
-        <section>
+        <section className="homeSection">
+          <p className="statusLine" role="status">
+            <span className={`statusDot ${!hoursLoaded ? 'dotLoading' : shop.kind === 'open' ? 'dotOpen' : shop.kind === 'before-open' ? 'dotSoon' : shop.kind === 'after-close' || shop.kind === 'unknown' ? 'dotClosed' : 'dotPaused'}`} aria-hidden="true" />
+            <span>{!hoursLoaded ? '確認營業時間中…' : `${shop.label}${shop.detail ? `・${shop.detail}` : ''}`}</span>
+          </p>
           {showNoticeCard && noticeCard && (
             <div className="statusNotice" role="status" aria-label={`${noticeCard.title}，${noticeCard.detail}`}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -935,7 +939,6 @@ export default function LiffV2() {
             <span key={f.id} className={`chip ${f.soldOut && shop.isOpen ? 'soldout' : ''}`}>{f.name}{f.soldOut && shop.isOpen ? '・售完' : ''}</span>
           )) : <p className="muted">今日口味尚未上架</p>}</div>
           <div className="sectionRow" id="omg-order"><h2>線上點餐</h2><span className="sectionNote">現場付款</span></div>
-          {hoursLoaded && !todayAvailable && !showNoticeCard && <p className="orderHint">{todayUnavailableReason}</p>}
           <div className="productList">
           {PRODUCTS.map((p) => (
             <button key={p.name} type="button" className="card productRow productCardBtn" disabled={submitting}
@@ -943,11 +946,13 @@ export default function LiffV2() {
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img className="productPhoto" src={p.image} alt={p.name} />
               <span className="productBody">
-                <strong className="productName">{p.name}</strong>
+                <span className="productTop">
+                  <strong className="productName">{p.name}</strong>
+                  <span className="price">${p.price}</span>
+                </span>
                 <span className="muted productDesc">{p.desc}・<span className="nowrap"><strong className="grams">{p.grams}g ±</strong></span>{p.note ? `・${p.note}` : ''}{p.points > 0 ? <span className="nowrap">・回饋 {p.points} 點</span> : ''}</span>
                 <span className="productFooter">
-                  <span className="price">${p.price}</span>
-                  <span className="productHint">點此選口味 ›</span>
+                  <span className="productHint">{p.name.includes('雙重奏') ? '立即搭配 →' : p.name.includes('分享盒') ? '組裝分享盒 →' : '選口味 →'}</span>
                 </span>
               </span>
             </button>
@@ -975,11 +980,15 @@ export default function LiffV2() {
               <input className="input" style={{ marginTop: 12 }} value={customerNote} maxLength={120} disabled={submitting}
                 onChange={(e) => setCustomerNote(e.target.value)} placeholder="給店家的備註（選填）" />
               <p className="row" style={{ marginTop: 12 }}><span className="muted">現場付款{cartPoints > 0 ? `・付款完成後回饋 ${cartPoints} 點` : ''}</span><strong className="amount">${cartTotal}</strong></p>
-              <button className="btn primary big submitBtn" disabled={busy || submitting} onClick={() => setCheckoutOpen(true)} aria-live="polite">
-                {submitting ? <><span className="spinner small" aria-hidden="true" />正在送出，請稍候，勿重新下單</>
-                  : `送出訂單・$${cartTotal}`}</button>
             </article>
           )}
+          <div className="bottomBar" role="region" aria-label="訂購狀態">
+            <span className="bottomBarStatus">{cart.length > 0 ? `合計 $${cartTotal}・現場付款` : !hoursLoaded ? '確認營業時間中…' : shop.kind === 'special-closed' ? '門市店休中・暫停接單' : shop.kind === 'regular-closed' ? '今日公休・暫停接單' : shop.kind === 'paused' ? '暫停接單中' : shop.kind === 'open' ? '營業中・今日可訂購' : shop.kind === 'before-open' ? '尚未營業・可預訂今日取餐' : shop.kind === 'after-close' ? '今日已打烊' : shop.label}</span>
+            <button type="button" className="bottomBarBtn" disabled={busy || submitting || (cart.length === 0 && hoursLoaded && !todayAvailable)}
+              onClick={() => cart.length > 0 ? setCheckoutOpen(true) : document.getElementById('omg-order')?.scrollIntoView({ behavior: 'smooth', block: 'start' })} aria-live="polite">
+              {submitting ? '正在送出，請稍候' : cart.length > 0 ? `送出訂單・$${cartTotal}` : `點選口味（${cart.reduce((sum, i) => sum + i.qty, 0)}）`}
+            </button>
+          </div>
         </section>
       )}
 
@@ -1297,7 +1306,7 @@ html,body{background:#f6f5f0}
 .liffv2 button,.liffv2 input,.liffv2 select{font:inherit}
 .liffv2 button{-webkit-tap-highlight-color:transparent;min-height:44px}
 .liffv2 button:focus-visible,.liffv2 input:focus-visible,.liffv2 select:focus-visible{outline:2px solid var(--terracotta);outline-offset:2px}
-.pageHead{margin-bottom:16px;background:var(--forest);color:#fff;border-radius:24px;padding:14px 16px;box-shadow:var(--soft)}
+.pageHead{margin-bottom:6px;background:transparent;color:var(--ink);padding:4px 2px 0}
 .pageHeadRow{display:flex;align-items:center;gap:12px}
 .kicker{font-size:12px;letter-spacing:.2em;color:#eda27a;font-weight:700;margin:0;white-space:nowrap}
 .liffv2 h2{font-size:18px;font-weight:800;margin:24px 0 12px;line-height:1.3;color:var(--ink)}
@@ -1305,7 +1314,7 @@ html,body{background:#f6f5f0}
 .tabTop{padding-top:2px}
 .tabTop>h2:first-child{margin-top:2px}
 .tabTop>.card:first-child,.tabTop>.pointsCard:first-child{margin-top:0}
-.brandName{font-size:18px;font-weight:800;letter-spacing:.01em;white-space:nowrap}
+.brandName{display:flex;align-items:baseline;gap:8px;white-space:nowrap}.brandName strong{font-size:20px;font-weight:800;letter-spacing:.04em;color:#6f655a}.brandSub{font-size:16px;font-weight:400;color:#9a8f83}
 .pageHeadSpacer{flex:1 1 auto}
 .statusNotice{display:flex;align-items:flex-start;gap:12px;background:#fff;border:1px solid rgba(31,41,37,.06);border-radius:20px;padding:14px 8px 14px 14px;margin-bottom:14px;box-shadow:0 12px 32px rgba(31,41,37,.14);animation:noticeIn .28s ease-out}
 @keyframes noticeIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
@@ -1326,7 +1335,7 @@ html,body{background:#f6f5f0}
 .sectionRow h2{margin-bottom:12px}
 .sectionNote{color:rgba(31,41,37,.5);font-size:13px;white-space:nowrap}
 .card{background:#fff;border:1px solid rgba(31,41,37,.05);border-radius:16px;padding:18px;margin:10px 0;box-shadow:var(--soft)}
-.cartCard{margin-bottom:84px}
+.cartCard{margin-bottom:24px}.homeSection{padding-bottom:84px}
 .cartItem{padding:10px 0;border-bottom:1px solid rgba(31,41,37,.08)}
 .cartItemMain{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
 .cartItemName{flex:1 1 auto;min-width:0;line-height:1.45}
@@ -1344,19 +1353,19 @@ html,body{background:#f6f5f0}
 .muted{color:rgba(31,41,37,.55);font-size:14px;line-height:1.55}
 .product{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
 .productList{display:flex;flex-direction:column;gap:12px}
-.productRow{display:flex;flex-direction:row;align-items:stretch;gap:16px;margin:0;padding:16px}
+.productRow{display:flex;flex-direction:row;align-items:stretch;gap:16px;margin:0;padding:18px;background:#fffdf9;border:1px solid rgba(176,116,72,.35);border-radius:20px;box-shadow:none}
 .productTile{width:88px;height:88px;flex:none;align-self:center;font-size:42px;margin:0;border-radius:16px}
 .productBody{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px}
 .productBody .productName{font-size:18px}
 .productBody .productDesc{line-height:1.6}
-.productFooter{margin-top:auto;padding-top:10px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.productTop{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}.productFooter{margin-top:auto;padding-top:10px;display:flex;align-items:center;justify-content:flex-end;gap:12px}
 .productFooter .price{margin-top:0}
-.brandLogo{width:32px;height:44px;flex:none;object-fit:contain;background:#fff;border-radius:12px;padding:3px 6px}
+.brandLogo{width:30px;height:42px;flex:none;object-fit:contain}
 .productCardBtn{width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:transform .12s ease,box-shadow .12s ease}
 .productCardBtn:active{transform:scale(.985)}
 .productCardBtn:disabled{opacity:.55;cursor:not-allowed}
 .productPhoto{width:88px;height:88px;flex:none;align-self:center;object-fit:cover;border-radius:16px;background:var(--mist)}
-.productHint{flex:none;color:var(--terracotta);font-weight:700;font-size:14px;white-space:nowrap}
+.productHint{flex:none;color:#b85c2e;font-weight:700;font-size:15px;white-space:nowrap}
 .iconTile{width:52px;height:52px;border-radius:12px;background:var(--mist);display:grid;place-items:center;font-size:27px;margin-bottom:6px}
 .rewardCard{overflow:hidden}
 .rewardPhoto{width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:16px;background:var(--mist);margin-bottom:2px}
@@ -1368,7 +1377,7 @@ html,body{background:#f6f5f0}
 .grams{color:var(--ink);font-weight:800;white-space:nowrap}
 .nowrap{white-space:nowrap}
 .amount{flex:none;text-align:right;white-space:nowrap}
-.price{font-size:18px;font-weight:800;color:var(--forest);white-space:nowrap;flex:none;margin-top:4px}
+.price{font-size:22px;font-weight:800;color:var(--ink);white-space:nowrap;flex:none;line-height:1.2}
 .btn{flex:none;border:0;border-radius:12px;padding:10px 18px;background:var(--mist);color:var(--forest);font-weight:700;font-size:15px;white-space:nowrap;cursor:pointer;transition:background .15s ease,opacity .15s ease}
 .btn.primary{background:var(--terracotta);color:#fff}
 .btn.big{width:100%;min-height:48px;padding:14px;font-size:16px;margin-top:12px}
@@ -1479,8 +1488,8 @@ button.chip{cursor:pointer}
 .chatInputRow{display:flex;gap:8px;align-items:stretch}
 .chatInput{flex:1;min-width:0}
 .chatSend{flex:none;min-height:48px}
-.bellBtn{position:relative;width:44px;height:44px;min-height:44px;border:1px solid rgba(255,255,255,.35);border-radius:999px;background:rgba(255,255,255,.12);color:#fff;display:grid;place-items:center;cursor:pointer;padding:0}
-.bellBadge{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:var(--terracotta);color:#fff;font-size:12px;font-weight:800;display:grid;place-items:center;border:2px solid var(--forest)}
+.bellBtn{position:relative;min-height:44px;border:1px solid rgba(111,101,90,.35);border-radius:999px;background:transparent;color:#8a7f72;display:inline-flex;align-items:center;gap:6px;cursor:pointer;padding:8px 16px;font-size:14px;font-weight:600;letter-spacing:.08em}
+.bellBadge{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:var(--terracotta);color:#fff;font-size:12px;font-weight:800;display:grid;place-items:center;border:2px solid var(--paper)}
 .noticeSheet h2{margin-bottom:4px}
 .noticeSheet .sheetBody{display:flex;flex-direction:column;gap:8px}
 .noticeItem{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;min-height:56px;text-align:left;background:#fff;border:1px solid rgba(31,41,37,.08);border-radius:12px;padding:12px 14px;cursor:pointer;color:var(--ink)}
@@ -1489,5 +1498,12 @@ button.chip{cursor:pointer}
 .noticeItemBody .muted{font-size:13px}
 .noticeTime{flex:none;color:rgba(31,41,37,.45);font-size:13px;white-space:nowrap}
 .scanPrompt{display:inline-block;background:var(--mist);color:var(--forest);font-weight:700;border-radius:999px;padding:9px 16px;margin:10px 0 0;font-size:15px;line-height:1.4}
+.statusLine{display:flex;align-items:center;gap:8px;margin:10px 2px 14px;font-size:14px;line-height:1.5;color:#6f655a}
+.statusDot{flex:none;width:9px;height:9px;border-radius:50%}
+.dotOpen{background:#2e7d4f}.dotSoon{background:var(--terracotta)}.dotPaused{background:#d96f3d}.dotClosed{background:#b8b0a4}.dotLoading{background:#d8d2c6}
+.bottomBar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(94px + env(safe-area-inset-bottom));z-index:24;width:min(402px,calc(100vw - 28px));display:flex;align-items:center;gap:12px;background:#1c1917;color:#fff;border-radius:999px;padding:8px 8px 8px 22px;box-shadow:0 16px 36px rgba(28,25,23,.35)}
+.bottomBarStatus{flex:1 1 auto;min-width:0;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bottomBarBtn{flex:none;min-height:48px;border:0;border-radius:999px;background:#c96a3b;color:#fff;font-size:15px;font-weight:700;padding:12px 22px;cursor:pointer;white-space:nowrap}
+.bottomBarBtn:disabled{opacity:.45;cursor:not-allowed}
 @media (max-width:380px){.nav button{font-size:12px}.balance{font-size:60px}.grid2{gap:10px}.productName{font-size:16px}.productRow{gap:12px;padding:14px}.productPhoto{width:72px;height:72px}.slotGrid{grid-template-columns:repeat(3,1fr)}}
 `;
