@@ -184,8 +184,10 @@ function pickupDayAvailable(hours: BusinessHours | null, day: PickupDay, at = ne
 
 function NavIcon({ tab, active }: { tab: Tab; active: boolean }) {
   const common = { width: 24, height: 24, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true };
-  // 首頁圖示：店主 OMG 線條 logo（去背單色），選中白線、未選中灰線。
-  if (tab === 'home') return <img className={active ? 'navHomeIcon navHomeActive' : 'navHomeIcon'} src={NAV_HOME_ICON} alt="" aria-hidden />;
+  // 首頁圖示：選中用原彩色 logo（不顯示「首頁」文字），未選中灰色線條＋文字。
+  if (tab === 'home') return active
+    ? <img className="navHomeIcon navHomeColor" src={OMG_LOGO} alt="" aria-hidden />
+    : <img className="navHomeIcon" src={NAV_HOME_ICON} alt="" aria-hidden />;
   if (tab === 'points') return active
     ? <span className="pIcon pActive"><span className="pRing">P</span></span>
     : <span className="pIcon">P</span>;
@@ -1254,7 +1256,7 @@ export default function LiffV2() {
       {!picking && !checkoutOpen && <nav className="nav">
         {([['home', '首頁'], ['points', '點數兌換'], ['qr', '會員碼'], ['service', '服務'], ['member', '會員中心']] as [Tab, string][]).map(([key, label]) => (
           <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
-            <NavIcon tab={key} active={tab === key} /><span className="navLabel">{label}</span>
+            <NavIcon tab={key} active={tab === key} />{!(key === 'home' && tab === key) && <span className="navLabel">{label}</span>}
           </button>
         ))}
       </nav>}
@@ -1410,7 +1412,7 @@ button.chip{cursor:pointer}
 .nav button{flex:1 1 0;min-width:0;height:54px;min-height:54px;border:0;background:transparent;padding:7px 2px;border-radius:16px;font-size:13px;font-weight:600;color:rgba(31,41,37,.55);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer;transition:background .2s ease,color .2s ease}
 .nav button.active{background:var(--forest);color:#fff;font-weight:700}
 .navHomeIcon{height:26px;width:auto;display:block;opacity:.55}
-.navHomeActive{filter:invert(1);opacity:1}
+.navHomeColor{height:40px;width:40px;object-fit:contain;opacity:1;background:#fff;border-radius:12px;padding:3px}
 .navLabel{white-space:nowrap;line-height:1.1}
 .pIcon{width:25px;height:25px;flex:none;border:2px solid rgba(31,41,37,.45);border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:800;line-height:1;color:rgba(31,41,37,.55)}
 .pIcon.pActive{background:var(--terracotta);border-color:var(--terracotta);color:#fff}
