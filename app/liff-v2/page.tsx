@@ -15,7 +15,7 @@ import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getDatabase, onValue, ref } from 'firebase/database';
 import { findClosureAnnouncement, getShopStatus, specialDayFor, TOMORROW_FRESH_NOTE, type Announcement, type BusinessHours } from '@/lib/business-hours';
 import { MEMBER_REWARD_OPTIONS } from '@/lib/member-rewards';
-import { HALF_OFF_DUO, HALF_OFF_SOLO, OMG_LOGO, PRODUCT_DUO, PRODUCT_SHARE, PRODUCT_SOLO } from './product-images';
+import { HALF_OFF_DUO, HALF_OFF_SOLO, NAV_HOME_ICON, OMG_LOGO, PRODUCT_DUO, PRODUCT_SHARE, PRODUCT_SOLO, VOUCHER_FREE_DUO, VOUCHER_FREE_SOLO } from './product-images';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyDvzZKr2x3TGeOFZGisKKXjbYH00DLVhKg',
@@ -89,13 +89,13 @@ const STATUS_LABEL: Record<string, string> = {
 // 並存 sessionStorage，登入回來（redirectUri 不能帶參數，否則與 Callback URL
 // 不符被 LINE 擋）再還原到小卡指定的分頁，還原後清除避免之後開首頁又跳舊分頁。
 const ENTRY_KEY = 'omg-liff-v2-entry';
-// 兌換好禮／我的兌換券圖對應：半價券用店主 5 折照，兌換券用商品照（半價圖版疊入）。
+// 兌換好禮／我的兌換券圖對應：Adobe 統一背景券圖（2026-12-17），半價券與兌換一杯各有專屬圖。
 function rewardImage(typeOrTitle: string) {
   const t = typeOrTitle || '';
   const half = t.includes('half') || t.includes('半價');
   const duo = t.includes('duet') || t.includes('雙重奏');
   if (half) return duo ? HALF_OFF_DUO : HALF_OFF_SOLO;
-  return duo ? PRODUCT_DUO : PRODUCT_SOLO;
+  return duo ? VOUCHER_FREE_DUO : VOUCHER_FREE_SOLO;
 }
 // 已轉移卡片移除狀態：綁 LINE userId 存 localStorage，換帳號不會誤隱藏；只隱藏已轉移卡，未轉移入口不受影響。
 const legacyCardDismissedKey = (userId: string) => `omg-liff-v2-legacy-card-dismissed:${userId}`;
@@ -184,7 +184,8 @@ function pickupDayAvailable(hours: BusinessHours | null, day: PickupDay, at = ne
 
 function NavIcon({ tab, active }: { tab: Tab; active: boolean }) {
   const common = { width: 24, height: 24, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true };
-  if (tab === 'home') return <svg {...common}><path d="M3 11.5 12 4l9 7.5" /><path d="M5.5 10v9h13v-9" /><path d="M9.5 19v-5h5v5" /></svg>;
+  // 首頁圖示：店主 OMG 線條 logo（去背單色），選中白線、未選中灰線。
+  if (tab === 'home') return <img className={active ? 'navHomeIcon navHomeActive' : 'navHomeIcon'} src={NAV_HOME_ICON} alt="" aria-hidden />;
   if (tab === 'points') return active
     ? <span className="pIcon pActive"><span className="pRing">P</span></span>
     : <span className="pIcon">P</span>;
@@ -1262,7 +1263,7 @@ export default function LiffV2() {
 
 const CSS = `
 html,body{background:#f6f5f0}
-.liffv2{--ink:#1f2925;--forest:#173f35;--terracotta:#d96f3d;--paper:#f6f5f0;--mist:#e8ebe5;--soft:0 8px 30px rgba(31,41,37,.08);box-sizing:border-box;max-width:430px;margin:0 auto;padding:20px 18px calc(132px + env(safe-area-inset-bottom));background:var(--paper);color:var(--ink);font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Noto Sans TC",sans-serif;min-height:100dvh;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+.liffv2{--ink:#1f2925;--forest:#173f35;--terracotta:#d96f3d;--paper:#f6f5f0;--mist:#e8ebe5;--soft:0 8px 30px rgba(31,41,37,.08);box-sizing:border-box;max-width:430px;margin:0 auto;padding:20px 18px calc(190px + env(safe-area-inset-bottom));background:var(--paper);color:var(--ink);font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Noto Sans TC",sans-serif;min-height:100dvh;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 .liffv2 *{box-sizing:border-box}
 .liffv2 button,.liffv2 input,.liffv2 select{font:inherit}
 .liffv2 button{-webkit-tap-highlight-color:transparent;min-height:44px}
@@ -1398,9 +1399,11 @@ button.chip{cursor:pointer}
 .sheetSoldOutNote{text-align:center;margin:14px 0 0}
 .sheetFooter{flex:none;background:var(--paper);padding:12px 0 calc(16px + env(safe-area-inset-bottom));border-top:1px solid rgba(31,41,37,.1)}
 .sheetCancel{margin-top:8px;background:var(--mist);color:var(--forest)}
-.nav{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(12px + env(safe-area-inset-bottom));width:min(430px,calc(100vw - 28px));display:flex;background:rgba(255,255,255,.96);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid rgba(31,41,37,.1);border-radius:24px;padding:6px;box-shadow:var(--soft);z-index:25}
-.nav button{flex:1 1 0;min-width:0;min-height:56px;border:0;background:transparent;padding:7px 2px;border-radius:16px;font-size:13px;font-weight:600;color:rgba(31,41,37,.55);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer;transition:background .2s ease,color .2s ease}
+.nav{position:fixed;left:14px;right:14px;margin:0 auto;bottom:calc(12px + env(safe-area-inset-bottom));max-width:430px;height:68px;box-sizing:border-box;display:flex;background:#fff;border:1px solid rgba(31,41,37,.1);border-radius:24px;padding:6px;box-shadow:var(--soft);z-index:25;-webkit-transform:translateZ(0);transform:translateZ(0)}
+.nav button{flex:1 1 0;min-width:0;height:54px;min-height:54px;border:0;background:transparent;padding:7px 2px;border-radius:16px;font-size:13px;font-weight:600;color:rgba(31,41,37,.55);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer;transition:background .2s ease,color .2s ease}
 .nav button.active{background:var(--forest);color:#fff;font-weight:700}
+.navHomeIcon{height:26px;width:auto;display:block;opacity:.55}
+.navHomeActive{filter:invert(1);opacity:1}
 .navLabel{white-space:nowrap;line-height:1.1}
 .pIcon{width:25px;height:25px;flex:none;border:2px solid rgba(31,41,37,.45);border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:800;line-height:1;color:rgba(31,41,37,.55)}
 .pIcon.pActive{background:var(--terracotta);border-color:var(--terracotta);color:#fff}
@@ -1453,7 +1456,7 @@ button.chip{cursor:pointer}
 .statusLine{display:flex;align-items:center;gap:8px;margin:10px 2px 14px;font-size:14px;line-height:1.5;color:#6f655a}
 .statusDot{flex:none;width:9px;height:9px;border-radius:50%}
 .dotOpen{background:#2e7d4f}.dotSoon{background:var(--terracotta)}.dotPaused{background:#d96f3d}.dotClosed{background:#b8b0a4}.dotLoading{background:#d8d2c6}
-.bottomBar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(94px + env(safe-area-inset-bottom));z-index:24;width:min(402px,calc(100vw - 28px));display:flex;align-items:center;gap:12px;background:#1c1917;color:#fff;border-radius:999px;padding:8px 8px 8px 22px;box-shadow:0 16px 36px rgba(28,25,23,.35)}
+.bottomBar{position:fixed;left:14px;right:14px;margin:0 auto;bottom:calc(90px + env(safe-area-inset-bottom));z-index:24;max-width:402px;box-sizing:border-box;-webkit-transform:translateZ(0);transform:translateZ(0);display:flex;align-items:center;gap:12px;background:#1c1917;color:#fff;border-radius:999px;padding:8px 8px 8px 22px;box-shadow:0 16px 36px rgba(28,25,23,.35)}
 .bottomBarStatus{flex:1 1 auto;min-width:0;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bottomBarBtn{flex:none;min-height:48px;border:0;border-radius:999px;background:#c96a3b;color:#fff;font-size:15px;font-weight:700;padding:12px 22px;cursor:pointer;white-space:nowrap}
 .bottomBarBtn:disabled{opacity:.45;cursor:not-allowed}
