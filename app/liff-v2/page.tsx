@@ -912,7 +912,7 @@ export default function LiffV2() {
             <button key={p.name} type="button" className="card productRow productCardBtn" disabled={submitting}
               aria-label={`${p.name}，點此選口味`} onClick={() => { setPicking(p); setPicked([]); }}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <span className="productMedia"><img className="productPhoto" src={p.image} alt={p.name} /><span className="mediaLabel">{p.label}</span></span>
+              <span className="cardLabel">{p.label}</span><span className="productMedia"><img className="productPhoto" src={p.image} alt={p.name} /></span>
               <span className="productBody">
                 <span className="productTop">
                   <strong className="productName">{p.name}</strong>
@@ -1019,7 +1019,8 @@ export default function LiffV2() {
           {MEMBER_REWARD_OPTIONS.map((r) => (
             <article key={r.type} className="card product rewardCard">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <span className="rewardMedia"><img className="rewardPhoto" src={rewardImage(r.type)} alt={r.title} /><span className="mediaLabel">{r.type.includes('half') || r.title.includes('半價') || r.title.includes('五折') ? '5 折' : '兌換一杯'}</span></span>
+              <span className="rewardMedia"><img className="rewardPhoto" src={rewardImage(r.type)} alt={r.title} /></span>
+              <span className="rewardTag">{r.type.includes('half') || r.title.includes('半價') || r.title.includes('五折') ? '5 折' : '兌換一杯'}</span>
               <strong className="productName">{r.title}</strong>
               <span className="price">{r.pointsCost} 點</span>
               <button className="btn primary cardBtn" disabled={busy || balance < r.pointsCost} onClick={() => redeem(r.type, r.title)}>立即兌換</button>
@@ -1312,7 +1313,7 @@ html,body{background:#f6f5f0}
 .muted{color:rgba(31,41,37,.55);font-size:14px;line-height:1.55}
 .product{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
 .productList{display:flex;flex-direction:column;gap:12px}
-.productRow{display:flex;flex-direction:row;align-items:stretch;gap:14px;margin:0;padding:16px;background:#fff;border:1px solid rgba(31,41,37,.07);border-radius:20px;box-shadow:none}
+.productRow{position:relative;display:flex;flex-direction:row;align-items:stretch;gap:14px;margin:0;padding:16px;background:#fff;border:1px solid rgba(31,41,37,.07);border-radius:20px;box-shadow:none}
 .productTile{width:88px;height:88px;flex:none;align-self:center;font-size:42px;margin:0;border-radius:16px}
 .productBody{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px}
 .productBody .productName{font-size:18px}
@@ -1323,11 +1324,11 @@ html,body{background:#f6f5f0}
 .productCardBtn{width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:transform .12s ease,box-shadow .12s ease}
 .productCardBtn:active{transform:scale(.985)}
 .productCardBtn:disabled{opacity:.55;cursor:not-allowed}
-.productMedia{position:relative;width:96px;flex:none;align-self:center;padding-top:20px}.productPhoto{width:96px;height:88px;display:block;object-fit:contain;background:transparent}.mediaLabel{position:absolute;left:0;top:0;padding:2px 8px;border-radius:999px;background:var(--forest);color:#fff;font-size:12px;font-weight:800;line-height:1.5}
+.productMedia{width:96px;flex:none;align-self:center;margin-top:14px}.cardLabel{position:absolute;left:12px;top:10px;padding:2px 8px;border-radius:999px;background:var(--forest);color:#fff;font-size:12px;font-weight:800;line-height:1.5}.rewardTag{align-self:flex-start;padding:2px 8px;border-radius:999px;background:var(--forest);color:#fff;font-size:12px;font-weight:800;line-height:1.5}.productPhoto{width:96px;height:88px;display:block;object-fit:contain;background:transparent}
 .productHint{flex:none;color:#b85c2e;font-weight:700;font-size:15px;white-space:nowrap}
 .iconTile{width:52px;height:52px;border-radius:12px;background:var(--mist);display:grid;place-items:center;font-size:27px;margin-bottom:6px}
 .rewardCard{overflow:hidden}
-.rewardMedia{position:relative;width:100%;display:block;padding-top:22px}.rewardPhoto{width:100%;height:132px;display:block;object-fit:contain;background:transparent;margin-bottom:2px}
+.rewardMedia{width:100%;display:block}.rewardPhoto{width:100%;height:132px;display:block;object-fit:contain;background:transparent;margin-bottom:2px}
 .voucherRow{align-items:center;gap:12px}
 .voucherRow strong{flex:1 1 auto}
 .voucherThumb{width:64px;height:52px;flex:none;object-fit:contain;background:transparent}
