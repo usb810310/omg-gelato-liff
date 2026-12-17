@@ -88,7 +88,8 @@ export async function POST(request: Request) {
       pickupDate, pickupTime,
       userId: member?.userId || null, displayName: member?.displayName || null, pictureUrl: member?.pictureUrl || null,
       time: new Date().toISOString(), date: new Date().toISOString().slice(0, 10), items, subtotal: total, total,
-      payment: '現場付款', // 店主決定移除 LINE Pay：舊版前端送來的付款方式一律改現場付款 paymentStatus: 'unpaid',
+      // 店主決定移除 LINE Pay：舊版前端送來的付款方式一律改現場付款
+      payment: '現場付款', paymentStatus: 'unpaid',
       paymentMethod: 'ONSITE_CASH',
       paymentNote: '現場付款', remark: text(order.remark, 240), pickupRemark: text(order.pickupRemark, 240),
       customerNote: text(order.customerNote, 120), idempotencyKey: idemPath ? idempotencyKey : null, source: member ? 'LIFF' : 'WEB_GUEST', status: 'waiting_accept', voided: false,
