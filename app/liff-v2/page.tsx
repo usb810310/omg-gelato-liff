@@ -1222,7 +1222,7 @@ export default function LiffV2() {
         <div className="sheetWrap" onClick={() => setPicking(null)}>
           <div className="sheet" role="dialog" aria-modal="true" aria-label={`選擇${picking.name}口味`} onClick={(e) => e.stopPropagation()}>
             <div className="sheetHandle" aria-hidden="true" />
-            <h2>{picking.name}</h2><p className="muted"><strong className="grams">{picking.grams}g ±</strong>・選 {picking.flavorCount} 種口味（已選 {picked.length}）</p>
+            <div className="sheetTitleRow">{/* eslint-disable-next-line @next/next/no-img-element */}<img className="sheetThumb" src={picking.image} alt={picking.name} /><div className="sheetTitleText"><h2>{picking.name}</h2><p className="muted"><strong className="grams">{picking.grams}g ±</strong>・選 {picking.flavorCount} 種口味（已選 {picked.length}）</p></div></div>
             <div className="sheetBody">
               {!flavorsLoaded ? (
                 <div className="sheetEmpty"><strong>確認今日口味中…</strong><p className="muted">請稍候一下。</p></div>
@@ -1394,6 +1394,11 @@ button.chip{cursor:pointer}
 .sheet{background:var(--paper);width:100%;max-width:430px;border-radius:24px 24px 0 0;padding:14px 18px 0;max-height:90dvh;display:flex;flex-direction:column;box-shadow:0 -8px 30px rgba(31,41,37,.18)}
 .sheetHandle{width:40px;height:5px;border-radius:999px;background:var(--mist);margin:2px auto 14px;flex:none}
 .sheet h2{margin-top:0}
+.sheetTitleRow{display:flex;align-items:center;gap:12px}
+.sheetThumb{width:48px;height:48px;flex:0 0 48px;object-fit:cover;border-radius:12px;border:1px solid rgba(31,41,37,.08)}
+.sheetTitleText{min-width:0}
+.sheetTitleText h2{margin:0 0 2px}
+.sheetTitleText p{margin:0}
 .sheetBody{overflow-y:auto;-webkit-overflow-scrolling:touch;padding:4px 0 16px;min-height:96px}
 .sheetEmpty{background:#fff;border-radius:16px;padding:28px 18px;text-align:center;box-shadow:var(--soft)}
 .sheetEmpty strong{font-size:18px}
