@@ -3,7 +3,7 @@
 // OMG LIFF v2：五分頁導航（首頁/點數兌換/會員碼/服務/會員中心），接現有後端 API。
 // 視覺：店主上傳規範 token（ink #1f2925／forest #173f35／terracotta #d96f3d／paper #f6f5f0／mist #e8ebe5、soft shadow、Inter+Noto Sans TC、mobile-first、safe-area、分類水平導覽、Bottom Sheet、購物車固定底部 CTA、tap target ≥44px、focus ring terracotta）；功能與真資料不變。
 // 資料來源：RTDB todayFlavors/businessHours/announcements（公開讀）＋ /api/*（LINE token 驗證）。
-// 取餐時間還原舊版設定：今天/明天、30 分鐘時段、營業時間連動、立即取餐。
+// 取餐時間：只訂今天（冰淇淋當天現做公布）、30 分鐘時段、立即取餐。
 // 付款：只現場付款（店主 2026-12-16 拍板）；推播只留下單完成小卡一則。
 // 營業狀態文案照 2026-12-17 統一文案表（七狀態），在本檔把 lib 的 label 對照轉換，不改 lib。
 // 小卡深連結：?tab=service&orderNo=...（查看訂單）、?tab=qr（會員碼；舊 ?tab=payment 亦相容）。
@@ -13,7 +13,7 @@ import liff from '@line/liff';
 import QRCode from 'qrcode';
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getDatabase, onValue, ref } from 'firebase/database';
-import { getShopStatus, specialDayFor, type BusinessHours } from '@/lib/business-hours';
+import { findClosureAnnouncement, getShopStatus, specialDayFor, TOMORROW_FRESH_NOTE, type Announcement, type BusinessHours } from '@/lib/business-hours';
 import { MEMBER_REWARD_OPTIONS } from '@/lib/member-rewards';
 import { HALF_OFF_DUO, HALF_OFF_SOLO, OMG_LOGO, PRODUCT_DUO, PRODUCT_SHARE, PRODUCT_SOLO } from './product-images';
 
@@ -124,9 +124,10 @@ function tabFromParam(value: string | null): Tab | null {
   return null;
 }
 
-// ---- 取餐時段（與舊版 public/menu + 後端 validatePickupSlot 同規則）----
-// 今天/明天兩天、30 分鐘為單位、時段由 businessHours（週排程+特殊日期+shopMode）決定、
-// 今天已過時段不可選、營業中可選「立即取餐」。無額外提前量（與舊版相同）。
+// ---- 取餐時段（與後端 validatePickupSlot 同規則）----
+// 只訂今天：冰淇淋當天現做、當天公布，今天口味不能訂明天（店主 2026-12-17）。
+// 30 分鐘為單位、時段由 businessHours（週排程+特殊日期+公告店休+shopMode）
+// 決定、已過時段不可選、營業中可選「立即取餐」。
 type PickupDay = 'today' | 'tomorrow';
 function taipeiClock(offsetDays = 0, at = new Date()) {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -147,13 +148,14 @@ function daySchedule(hours: BusinessHours | null, day: PickupDay, at = new Date(
   const special = specialDayFor(hours, clock.dateKey);
   return { clock, schedule: special ? { ...weekly, ...special, isSpecial: true } : { ...weekly, isSpecial: false } };
 }
-function pickupSlots(hours: BusinessHours | null, day: PickupDay, at = new Date()): Array<{ slot: string; disabled: boolean }> {
-  if (!hours) return [];
+function pickupSlots(hours: BusinessHours | null, day: PickupDay, at = new Date(), announcements?: Announcement[] | null): Array<{ slot: string; disabled: boolean }> {
+  if (!hours || day === 'tomorrow') return []; // 明日當天現做公布，不可預訂
   const mode = hours.shopMode || (hours.shopClosed ? 'off' : 'auto');
   if (mode === 'off') return [];
   if (mode === 'closed' && day === 'today') return [];
   const { clock, schedule } = daySchedule(hours, day, at);
   if (schedule.isSpecial && schedule.open === false) return [];
+  if (findClosureAnnouncement(announcements, clock.dateKey, at)) return []; // 公告臨時店休
   const forcedOpen = mode === 'open' && day === 'today' && !schedule.isSpecial;
   if (!schedule.open && !forcedOpen) return [];
   const nowMinutes = taipeiClock(0, at).minutes;
@@ -164,73 +166,31 @@ function pickupSlots(hours: BusinessHours | null, day: PickupDay, at = new Date(
   void clock;
   return slots;
 }
-function canImmediatePickup(hours: BusinessHours | null, at = new Date()) {
+function canImmediatePickup(hours: BusinessHours | null, at = new Date(), announcements?: Announcement[] | null) {
   if (!hours) return false;
   const mode = hours.shopMode || (hours.shopClosed ? 'off' : 'auto');
   if (mode === 'off' || mode === 'closed') return false;
-  const { schedule } = daySchedule(hours, 'today', at);
+  const { clock, schedule } = daySchedule(hours, 'today', at);
   if (schedule.isSpecial && schedule.open === false) return false;
+  if (findClosureAnnouncement(announcements, clock.dateKey, at)) return false;
   const forcedOpen = mode === 'open' && !schedule.isSpecial;
   if (!schedule.open && !forcedOpen) return false;
   const minutes = taipeiClock(0, at).minutes;
   return minutes >= toMinutes(schedule.start || '13:00') && minutes < toMinutes(schedule.end || '20:00');
 }
-function pickupDayAvailable(hours: BusinessHours | null, day: PickupDay, at = new Date()) {
-  return pickupSlots(hours, day, at).some((s) => !s.disabled) || (day === 'today' && canImmediatePickup(hours, at));
+function pickupDayAvailable(hours: BusinessHours | null, day: PickupDay, at = new Date(), announcements?: Announcement[] | null) {
+  return pickupSlots(hours, day, at, announcements).some((s) => !s.disabled) || (day === 'today' && canImmediatePickup(hours, at, announcements));
 }
 
 // ---- 營業狀態統一文案（2026-12-17 文案表七狀態）----
-// lib/business-hours 的 label 是「今日營業中／尚未營業／今日店休／臨時店休」等，
-// 且 shopMode off/closed（暫停接單）不在 label 裡；客人頁在此對照轉成文案表，
-// 不改 lib（關鍵字那邊另行對齊）。detail 只給一行。
-function scheduleForOffset(hours: BusinessHours, offsetDays: number, at = new Date()) {
-  const clock = taipeiClock(offsetDays, at);
-  const weekly = { open: true, start: '13:00', end: '20:00', ...((hours as Record<string, unknown>)[clock.dayKey] as object || {}) } as { open?: boolean; start?: string; end?: string };
-  const special = specialDayFor(hours, clock.dateKey);
-  const schedule = (special ? { ...weekly, ...special, isSpecial: true } : { ...weekly, isSpecial: false }) as { open?: boolean; start?: string; end?: string; reason?: string; isSpecial: boolean };
-  return { clock, schedule };
-}
-function nextOpeningText(hours: BusinessHours, at = new Date()) {
-  const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
-  for (let offset = 1; offset <= 7; offset += 1) {
-    const { clock, schedule } = scheduleForOffset(hours, offset, at);
-    if (!schedule.open) continue;
-    const [y, m, d] = clock.dateKey.split('-').map(Number);
-    const weekday = weekdays[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
-    return `${m}月${d}日（${weekday}）${schedule.start || '13:00'}–${schedule.end || '20:00'}`;
-  }
-  return '';
-}
 type ShopDisplay = { label: string; detail: string; tone: 'open' | 'closed' | 'loading' };
-function shopDisplay(hours: BusinessHours | null, hoursLoaded: boolean, at = new Date()): ShopDisplay {
+// 直接用 lib 統一文案表（含公告店休解析），優先序：臨時店休（特殊日期或
+// 公告）> 公休 > 暫停接單。以前首頁自己判、且先判暫停又沒訂閱公告，
+// 才會兩頁寫臨時店休、首頁寫暫停接單中。
+function shopDisplay(hours: BusinessHours | null, hoursLoaded: boolean, at = new Date(), announcements?: Announcement[] | null): ShopDisplay {
   if (!hoursLoaded) return { label: '載入中…', detail: '確認營業狀態中', tone: 'loading' };
-  if (!hours) return { label: '暫停接單中', detail: '無法確認營業時間，請稍後再試', tone: 'closed' };
-  const mode = hours.shopMode || (hours.shopClosed ? 'off' : 'auto');
-  if (mode === 'off') return { label: '暫停接單中', detail: '目前暫停線上點餐', tone: 'closed' };
-  if (mode === 'closed') {
-    return { label: '暫停接單中', detail: pickupDayAvailable(hours, 'tomorrow', at) ? '今日線上接單已截止，可預訂明日取餐' : '今日線上接單已截止', tone: 'closed' };
-  }
-  const { schedule: today } = scheduleForOffset(hours, 0, at);
-  const start = today.start || '13:00';
-  const end = today.end || '20:00';
-  if (today.isSpecial && today.open === false) {
-    const next = nextOpeningText(hours, at);
-    return { label: '今日臨時店休', detail: today.reason || (next ? `下次營業：${next}` : '請查看營業時間'), tone: 'closed' };
-  }
-  const effectiveOpen = Boolean(today.open) || mode === 'open';
-  if (!effectiveOpen) {
-    const next = nextOpeningText(hours, at);
-    return { label: '今日公休', detail: next ? `下次營業：${next}` : '請查看營業時間', tone: 'closed' };
-  }
-  const minutes = taipeiClock(0, at).minutes;
-  if (minutes < toMinutes(start)) return { label: `今日 ${start} 開始營業`, detail: `可先預訂，${start} 後取餐`, tone: 'closed' };
-  if (minutes < toMinutes(end)) return { label: '營業中', detail: `今日 ${start}–${end}`, tone: 'open' };
-  const { schedule: tomorrow } = scheduleForOffset(hours, 1, at);
-  if (tomorrow.open) {
-    return { label: '今日已打烊', detail: `明日 ${tomorrow.start || '13:00'} 開始營業`, tone: 'closed' };
-  }
-  const next = nextOpeningText(hours, at);
-  return { label: '今日已打烊', detail: next ? `下次營業：${next}` : '請查看營業時間', tone: 'closed' };
+  const status = getShopStatus(hours, at, announcements);
+  return { label: status.label, detail: status.detail, tone: status.kind === 'open' ? 'open' : 'closed' };
 }
 
 function NavIcon({ tab, active }: { tab: Tab; active: boolean }) {
@@ -276,6 +236,7 @@ export default function LiffV2() {
   const [flavorsLoaded, setFlavorsLoaded] = useState(false); // 資料回來前不顯示「尚未上架」
   const [hours, setHours] = useState<BusinessHours | null>(null);
   const [hoursLoaded, setHoursLoaded] = useState(false); // 資料回來前膠囊顯示「載入中…」，不閃錯誤狀態
+  const [announcements, setAnnouncements] = useState<Announcement[]>([]); // 公告店休判定與口味/營業頁一致
   const [points, setPoints] = useState<Points | null>(null);
   const [legacyCard, setLegacyCard] = useState<LegacyCardTransfer | null>(null);
   const [legacyCardError, setLegacyCardError] = useState(false);
@@ -293,7 +254,7 @@ export default function LiffV2() {
   const [pickupDay, setPickupDay] = useState<PickupDay>('today');
   const [pickupSlot, setPickupSlot] = useState(''); // 'immediate' 或 'H:MM'（30 分鐘時段）
   const [customerNote, setCustomerNote] = useState('');
-  const [checkoutOpen, setCheckoutOpen] = useState(false); // 送出前確認視窗：選今天/明天與取餐時段，按確認才真的送出
+  const [checkoutOpen, setCheckoutOpen] = useState(false); // 送出前確認視窗：選今日取餐時段，按確認才真的送出
   const [voucherQr, setVoucherQr] = useState<{ voucherId: string; dataUrl: string; expiresAt: number } | null>(null);
   const [voucherQrBusy, setVoucherQrBusy] = useState('');
   const [qr, setQr] = useState<{ dataUrl: string; expiresAt: number; token: string } | null>(null);
@@ -358,32 +319,36 @@ export default function LiffV2() {
     } catch { /* ignore */ }
   }, []);
 
-  const shop = useMemo(() => getShopStatus(hours, new Date(now)), [hours, now]);
-  const shopInfo = useMemo(() => shopDisplay(hours, hoursLoaded, new Date(now)), [hours, hoursLoaded, now]);
+  const shop = useMemo(() => getShopStatus(hours, new Date(now), announcements), [hours, now, announcements]);
+  const shopInfo = useMemo(() => shopDisplay(hours, hoursLoaded, new Date(now), announcements), [hours, hoursLoaded, now, announcements]);
   const balance = Math.max(0, points?.balance ?? 0);
   // 總點數一直累積、不封頂不歸零；進度條以 100 點為一循環顯示目前段
   // （餘數/100），兌換扣點後餘額保留，下方券依各自成本判斷可否兌換。
   const segmentPoints = balance % 100;
   const cartTotal = cart.reduce((s, i) => s + i.price * i.qty, 0);
   const cartPoints = cart.reduce((s, i) => s + i.points * i.qty, 0);
-  // 取餐時段（舊版規則）：今天/明天、30 分鐘、營業時間連動、立即取餐
-  const slotsToday = useMemo(() => pickupSlots(hours, 'today', new Date(now)), [hours, now]);
-  const slotsTomorrow = useMemo(() => pickupSlots(hours, 'tomorrow', new Date(now)), [hours, now]);
-  const slots = pickupDay === 'today' ? slotsToday : slotsTomorrow;
-  const immediateAvailable = useMemo(() => canImmediatePickup(hours, new Date(now)), [hours, now]);
-  const pickupDateKey = taipeiClock(pickupDay === 'tomorrow' ? 1 : 0, new Date(now)).dateKey;
-  const pickupLabel = pickupSlot === 'immediate' ? '立即取餐' : pickupSlot ? `${pickupDay === 'tomorrow' ? '明天' : '今天'} ${pickupSlot}` : '';
+  // 取餐時段：只訂今天，30 分鐘、營業時間連動、立即取餐
+  const slots = useMemo(() => pickupSlots(hours, 'today', new Date(now), announcements), [hours, now, announcements]);
+  const immediateAvailable = useMemo(() => canImmediatePickup(hours, new Date(now), announcements), [hours, now, announcements]);
+  const pickupDateKey = taipeiClock(0, new Date(now)).dateKey;
+  const pickupLabel = pickupSlot === 'immediate' ? '立即取餐' : pickupSlot ? `今天 ${pickupSlot}` : '';
+  const todayAvailable = pickupDayAvailable(hours, 'today', new Date(now), announcements);
+  // 今天不能訂的原因（結帳視窗與送出鈕共用，文案對應真實狀態）
+  const todayUnavailableReason = !hoursLoaded ? '確認營業時間中…'
+    : shop.kind === 'special-closed' ? '今日臨時店休，無法線上訂購'
+    : shop.kind === 'regular-closed' ? '今日公休，無法線上訂購'
+    : shop.kind === 'paused' ? '目前暫停接單，無法線上訂購'
+    : shop.kind === 'after-close' ? '今日已打烊，無法線上訂購'
+    : '今日時段已滿或已過，無法線上訂購';
   // 送出前緩衝：不再自動選第一個時段。購物車按「送出訂單」先跳確認視窗，
-  // 客人自己選今天/明天與時段，按「確認送出」才真的下單，避免按了就出去。
-  // 若已選時段因時間流逝失效，清掉讓客人重選；日期不可選時切到可選的那天。
+  // 客人自己選今日時段，按「確認送出」才真的下單，避免按了就出去。
+  // 若已選時段因時間流逝失效，清掉讓客人重選。
   useEffect(() => {
+    if (pickupDay !== 'today') { setPickupDay('today'); setPickupSlot(''); return; }
     if (!hours || !cart.length) return;
-    const day: PickupDay = pickupDayAvailable(hours, pickupDay, new Date(now)) ? pickupDay
-      : pickupDayAvailable(hours, 'today', new Date(now)) ? 'today' : 'tomorrow';
-    if (day !== pickupDay) { setPickupDay(day); setPickupSlot(''); return; }
     if (pickupSlot) {
       const valid = pickupSlot === 'immediate'
-        ? day === 'today' && immediateAvailable
+        ? immediateAvailable
         : slots.some((x) => x.slot === pickupSlot && !x.disabled);
       if (!valid) setPickupSlot('');
     }
@@ -472,7 +437,11 @@ export default function LiffV2() {
       setFlavorsLoaded(true);
     }, () => setFlavorsLoaded(true));
     const off2 = onValue(ref(db(), 'businessHours'), (snap) => { setHours(snap.val() as BusinessHours | null); setHoursLoaded(true); }, () => setHoursLoaded(true));
-    return () => { off1(); off2(); };
+    const off3 = onValue(ref(db(), 'announcements'), (snap) => {
+      const val = snap.val() || {};
+      setAnnouncements(Object.values(val).filter((v) => v && typeof v === 'object') as Announcement[]);
+    }, () => setAnnouncements([]));
+    return () => { off1(); off2(); off3(); };
   }, []);
 
   useEffect(() => {
@@ -1217,19 +1186,18 @@ export default function LiffV2() {
               {customerNote.trim() && <p className="muted">備註：{customerNote.trim()}</p>}
               <h3 style={{ marginTop: 18 }}>選擇取餐時間</h3>
               <div className="pickupTabs">
-                {(['today', 'tomorrow'] as PickupDay[]).map((day) => {
-                  const available = pickupDayAvailable(hours, day, new Date(now));
-                  return (
-                    <button key={day} type="button" disabled={!available || submitting}
-                      className={`pickupTab ${pickupDay === day ? 'sel' : ''}`}
-                      onClick={() => { setPickupDay(day); setPickupSlot(''); }}>
-                      {day === 'today' ? '今天' : '明天'}{available ? '' : '・無可選時段'}
-                    </button>
-                  );
-                })}
+                <button type="button" disabled={!todayAvailable || submitting}
+                  className={`pickupTab ${todayAvailable ? 'sel' : ''}`}
+                  onClick={() => { setPickupDay('today'); setPickupSlot(''); }}>
+                  今天{todayAvailable ? '' : `・${shop.kind === 'special-closed' ? '今日店休' : shop.kind === 'regular-closed' ? '今日公休' : shop.kind === 'paused' ? '暫停接單' : shop.kind === 'after-close' ? '已打烊' : '無可選時段'}`}
+                </button>
+                <button type="button" disabled className="pickupTab" aria-disabled="true">
+                  明天・當天公布
+                </button>
               </div>
+              <p className="muted">{TOMORROW_FRESH_NOTE}。</p>
               <div className="slotGrid">
-                {pickupDay === 'today' && immediateAvailable && (
+                {immediateAvailable && (
                   <button type="button" disabled={submitting} className={`slot immediate ${pickupSlot === 'immediate' ? 'sel' : ''}`}
                     onClick={() => setPickupSlot('immediate')}>⚡ 立即取餐</button>
                 )}
@@ -1238,14 +1206,14 @@ export default function LiffV2() {
                     className={`slot ${pickupSlot === slot ? 'sel' : ''}`}
                     onClick={() => setPickupSlot(slot)}>{slot}</button>
                 ))}
-                {!slots.length && <p className="muted slotEmpty">{hoursLoaded ? '這天店休或暫停接單，請改選其他日期' : '確認營業時間中…'}</p>}
+                {!slots.length && !immediateAvailable && <p className="muted slotEmpty">{todayUnavailableReason}</p>}
               </div>
-              <p className="muted">{pickupLabel ? `已選：${pickupLabel}取餐` : '請點選上方時段，選好才能確認送出'}</p>
+              {(pickupLabel || todayAvailable) && <p className="muted">{pickupLabel ? `已選：${pickupLabel}取餐` : '請點選上方時段，選好才能確認送出'}</p>}
             </div>
             <div className="sheetFooter">
               <button className="btn primary big" disabled={busy || submitting || !pickupSlot} onClick={submitOrder} aria-live="polite">
                 {submitting ? <><span className="spinner small" aria-hidden="true" />正在送出，請稍候，勿重新下單</>
-                  : pickupSlot ? `確認送出・${pickupLabel}取餐・$${cartTotal}` : '請先選擇取餐時間'}</button>
+                  : pickupSlot ? `確認送出・${pickupLabel}取餐・$${cartTotal}` : todayAvailable ? '請先選擇取餐時間' : todayUnavailableReason}</button>
               <button className="btn big sheetCancel" disabled={submitting} onClick={() => setCheckoutOpen(false)}>返回修改</button>
             </div>
           </div>

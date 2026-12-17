@@ -203,14 +203,14 @@
       const announcedClosed = Boolean(opts.todayNotice) && !(sched.isSpecial && !sched.open);
       const specialClosed = Boolean(sched.isSpecial && !sched.open) || announcedClosed;
       const weeklyClosed = !sched.open && !specialClosed;
-      const earlyClose = (withinHours && shopMode === 'off')
-        || (pastEnd && sched.isSpecial && weekly.open && endMin < weeklyEndMin && nowMinutes < weeklyEndMin);
+      const earlyClose = (pastEnd && sched.isSpecial && weekly.open && endMin < weeklyEndMin && nowMinutes < weeklyEndMin);
       const forcedOpen = shopMode === 'open' && Boolean(sched.open) && !specialClosed;
       const paused = shopMode === 'closed' && Boolean(sched.open) && !specialClosed && !pastEnd;
       const tomorrowAvailable = Boolean(tomorrowSched.open) && !opts.tomorrowNotice;
       const reason = String(sched.reason || (announcedClosed ? (opts.todayNotice.content || opts.todayNotice.title || '') : '') || '').trim();
+      // 只訂今天：冰淇淋當天現做、當天公布，明日不能預訂（店主 2026-12-17）
       const closedForToday = (title) => tomorrowAvailable
-        ? { key:'closed-for-today', title, detailLines:[`明日${tomorrowSched.start}開始營業`], ctaText:'預訂明日取餐', ctaHref:'/liff-v2', ctaDisabled:false, isOpen:false }
+        ? { key:'closed-for-today', title, detailLines:[`明日${tomorrowSched.start}開始營業`, '冰淇淋當天現做、當天公布，明日口味公布後才能訂購'], ctaText:'查看營業時間', ctaHref:viewHoursHref, ctaDisabled:false, isOpen:false }
         : { key:'closed-for-today', title, detailLines:nextOpeningLines(nextOpeningInfo(hours, now, opts.announcedClosures, true)), ctaText:'查看下次營業時間', ctaHref:viewHoursHref, ctaDisabled:false, isOpen:false };
       if (specialClosed) {
         return { key:'special-closed', title:'今日臨時店休', detailLines:reason ? [reason] : [], ctaText:'查看營業時間', ctaHref:viewHoursHref, ctaDisabled:false, isOpen:false };
@@ -223,9 +223,9 @@
         return { key:'paused', title:'暫停接單中', detailLines:pauseReason ? [pauseReason] : [], ctaText:'查看營業時間', ctaHref:viewHoursHref, ctaDisabled:false, isOpen:false };
       }
       if (shopMode === 'off' && !pastEnd) {
-        if (earlyClose) return closedForToday('今日提前打烊');
-        const offReason = String(hours.reason || '').trim();
-        return { key:'special-closed', title:'今日臨時店休', detailLines:offReason ? [offReason] : [], ctaText:'查看營業時間', ctaHref:viewHoursHref, ctaDisabled:false, isOpen:false };
+        // 只有店主手動暫停才寫暫停接單；臨時店休（特殊日期/公告）已在上面優先回傳
+        const offReason = String(hours.pauseReason || hours.reason || '').trim();
+        return { key:'paused', title:'暫停接單中', detailLines:offReason ? [offReason] : ['目前暫停線上點餐'], ctaText:'查看營業時間', ctaHref:viewHoursHref, ctaDisabled:false, isOpen:false };
       }
       if (earlyClose) return closedForToday('今日提前打烊');
       if (withinHours || forcedOpen) {
@@ -304,6 +304,11 @@
     }
     function setCta(state) {
       const cta = $('orderCta');
+      // 本頁就是營業時間頁：「查看營業時間／下次營業」按鈕在自己身上多餘，
+      // 只留查看口味；可訂餐時才顯示去點餐／預訂今日取餐。
+      const selfReferential = /查看(下次)?營業時間/.test(state.ctaText || '');
+      cta.hidden = selfReferential;
+      if (selfReferential) return;
       cta.textContent = state.ctaText;
       cta.classList.toggle('disabled', state.ctaDisabled);
       if (state.ctaDisabled) { cta.removeAttribute('href'); cta.setAttribute('aria-disabled', 'true'); }
@@ -407,7 +412,13 @@
 
       const active = liveAnnouncements.filter((item) => item && item.active !== false).sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
       const closureIds = new Set(allClosureNotices.map((item) => item.id));
-      const latest = active.find((item) => !closureIds.has(item.id));
+      // 固定公休（如「星期二公休」）是常態資訊、無具體日期，不掛最新公告；
+      // 只從最新公告排除、不刪資料，帶具體日期的真公告不受影響。
+      const isFixedWeeklyNotice = (item) => {
+        const text = `${item.title || ''} ${item.content || ''}`;
+        return /星期[一二三四五六日天]公休|每週.{0,4}公休|固定公休/.test(text) && !parseAnnouncementDateKeys(item, now).length;
+      };
+      const latest = active.find((item) => !closureIds.has(item.id) && !isFixedWeeklyNotice(item));
       $('latestNotice').hidden = !latest;
       if (latest) {
         $('announcementTitle').textContent = latest.title || '最新公告';
@@ -416,7 +427,12 @@
 
       $('orderNote').hidden = true;
       $('orderNote').textContent = '';
-      renderNextOpening(nextOpeningInfo(currentHours, now, allClosureNotices, false), state.key);
+      const nextInfo = nextOpeningInfo(currentHours, now, allClosureNotices, false);
+      renderNextOpening(nextInfo, state.key);
+      // 明日營業與下次營業同日同時只留一個（明日卡），不重複顯示
+      const duplicateNext = Boolean(nextInfo && nextInfo.dateKey === tomorrowKey);
+      $('nextOpeningCard').hidden = duplicateNext;
+      document.querySelector('.duo').style.gridTemplateColumns = duplicateNext ? '1fr' : '';
     }
 
     onValue(ref(db, 'businessHours'), (snap) => {

@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { getShopStatus, type BusinessHours } from '@/lib/business-hours';
+import { getShopStatus, TOMORROW_FRESH_NOTE, type Announcement, type BusinessHours } from '@/lib/business-hours';
 import { firebaseClaim, firebaseGet, firebasePost } from '@/lib/firebase-server';
 import { getLiffV2Url } from '@/lib/linepay';
 import { createCancelRequest, listOwnCancelRequests } from '@/lib/cancel-requests';
@@ -104,15 +104,29 @@ async function replyText(replyToken: string, text: string) {
 
 async function flavorsText() {
   try {
-    const data = await firebaseGet<Record<string, TodayFlavor> | null>('todayFlavors');
+    const [data, hours, announcements] = await Promise.all([
+      firebaseGet<Record<string, TodayFlavor> | null>('todayFlavors'),
+      firebaseGet<BusinessHours | null>('businessHours').catch(() => null),
+      firebaseGet<Record<string, Announcement> | null>('announcements').catch(() => null),
+    ]);
+    const status = getShopStatus(hours, new Date(), announcements);
     const flavors = Object.values(data || {})
       .filter((flavor) => flavor?.name)
       .sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999));
     if (!flavors.length) {
-      return '今日口味還沒上架，請稍後再問一次，或直接點餐看看。';
+      return status.canOrder
+        ? '今日口味還沒上架，請稍後再問一次，或直接點餐看看。'
+        : `今日口味還沒上架。\n${status.label}，目前無法線上訂購。`;
     }
     const lines = flavors.map((flavor) => `・${flavor.name}${flavor.soldOut ? '（售完）' : ''}`);
-    return `今日口味：\n${lines.join('\n')}\n\n想吃哪一味？點下方「點餐」就可以線上訂購。`;
+    // 店休/公休/暫停/打烊時不寫「就可以線上訂購」，改照狀態說明；
+    // 只訂今天，明日口味當天現做公布。
+    const ending = status.canOrder
+      ? '想吃哪一味？點下方「點餐」就可以線上訂購今日取餐。'
+      : status.kind === 'after-close'
+        ? `${status.label}。${TOMORROW_FRESH_NOTE}。`
+        : `${status.label}，目前無法線上訂購。`;
+    return `今日口味：\n${lines.join('\n')}\n\n${ending}`;
   } catch (error) {
     console.error('[line-webhook] 讀取 todayFlavors 失敗', error);
     return '不好意思，現在查不到今日口味，請稍後再試，或直接到店看看。';
@@ -129,14 +143,16 @@ async function flavorsText() {
 function businessHoursCtaLine(ctaLabel: string) {
   if (ctaLabel === '去點餐') return '點下方「點餐」開始點餐。';
   if (ctaLabel === '預訂今日取餐') return '點下方「點餐」預訂今日取餐。';
-  if (ctaLabel === '預訂明日取餐') return '點下方「點餐」預訂明日取餐。';
   return '';
 }
 
 async function businessHoursText() {
   try {
-    const hours = await firebaseGet<BusinessHours | null>('businessHours');
-    const status = getShopStatus(hours);
+    const [hours, announcements] = await Promise.all([
+      firebaseGet<BusinessHours | null>('businessHours'),
+      firebaseGet<Record<string, Announcement> | null>('announcements').catch(() => null),
+    ]);
+    const status = getShopStatus(hours, new Date(), announcements);
     const ctaLine = businessHoursCtaLine(status.ctaLabel);
     return `${status.label}\n${status.detail}\n\n${ctaLine ? `${ctaLine}\n` : ''}門市：${SHOP_ADDRESS}`;
   } catch (error) {

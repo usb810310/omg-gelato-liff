@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getLineMember } from '@/lib/member-points';
 import { firebaseClaim, firebaseDelete, firebaseGet, firebasePost, firebasePut, reservePickupCode } from '@/lib/firebase-server';
-import { validatePickupSlot, type BusinessHours } from '@/lib/business-hours';
+import { validatePickupSlot, type Announcement, type BusinessHours } from '@/lib/business-hours';
 import { buildOrderCard, pushLineMessage } from '@/lib/line-notify';
 
 export const runtime = 'nodejs';
@@ -43,8 +43,11 @@ export async function POST(request: Request) {
     }
     const pickupDate = text(order.pickupDate, 10);
     const pickupTime = text(order.pickupTime, 20);
-    const businessHours = await firebaseGet<BusinessHours | null>('businessHours').catch(() => null);
-    const pickupValidation = validatePickupSlot(businessHours, pickupDate, pickupTime);
+    const [businessHours, announcements] = await Promise.all([
+      firebaseGet<BusinessHours | null>('businessHours').catch(() => null),
+      firebaseGet<Record<string, Announcement> | null>('announcements').catch(() => null),
+    ]);
+    const pickupValidation = validatePickupSlot(businessHours, pickupDate, pickupTime, new Date(), announcements);
     if (!pickupValidation.ok) {
       return NextResponse.json({ success: false, error: pickupValidation.error }, { status: 409 });
     }
