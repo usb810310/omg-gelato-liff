@@ -42,9 +42,9 @@ const AUTO_LOGIN_ORIGINS = new Set([
 ]);
 // 克數標示（店主截圖確認）：獨享杯 100g ±／雙重奏 140g ±／分享盒 500g ±。
 const PRODUCTS = [
-  { name: 'OMG獨享杯', price: 100, grams: 100, flavorCount: 1, points: 10, allowDuplicate: false, desc: '任選 1 種口味', note: '', image: PRODUCT_SOLO },
-  { name: 'OMG雙重奏', price: 120, grams: 140, flavorCount: 2, points: 12, allowDuplicate: true, desc: '任選 2 種口味，可同口味', note: '', image: PRODUCT_DUO },
-  { name: 'OMG分享盒', price: 420, grams: 500, flavorCount: 3, points: 0, allowDuplicate: false, desc: '任選 3 種口味', note: '大容量分享最划算', image: PRODUCT_SHARE },
+  { name: 'OMG獨享杯', price: 100, grams: 100, flavorCount: 1, points: 10, allowDuplicate: false, desc: '任選 1 種口味', note: '', label: '經典', image: PRODUCT_SOLO },
+  { name: 'OMG雙重奏', price: 120, grams: 140, flavorCount: 2, points: 12, allowDuplicate: true, desc: '任選 2 種口味，可同口味', note: '', label: '人氣', image: PRODUCT_DUO },
+  { name: 'OMG分享盒', price: 420, grams: 500, flavorCount: 3, points: 0, allowDuplicate: false, desc: '任選 3 種口味', note: '大容量分享最划算', label: '超值', image: PRODUCT_SHARE },
 ] as const;
 
 type Tab = 'home' | 'points' | 'qr' | 'service' | 'member';
@@ -912,7 +912,7 @@ export default function LiffV2() {
             <button key={p.name} type="button" className="card productRow productCardBtn" disabled={submitting}
               aria-label={`${p.name}，點此選口味`} onClick={() => { setPicking(p); setPicked([]); }}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img className="productPhoto" src={p.image} alt={p.name} />
+              <span className="productMedia"><img className="productPhoto" src={p.image} alt={p.name} /><span className="mediaLabel">{p.label}</span></span>
               <span className="productBody">
                 <span className="productTop">
                   <strong className="productName">{p.name}</strong>
@@ -1019,7 +1019,7 @@ export default function LiffV2() {
           {MEMBER_REWARD_OPTIONS.map((r) => (
             <article key={r.type} className="card product rewardCard">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img className="rewardPhoto" src={rewardImage(r.type)} alt={r.title} />
+              <span className="rewardMedia"><img className="rewardPhoto" src={rewardImage(r.type)} alt={r.title} /><span className="mediaLabel">{r.type.includes('half') || r.title.includes('半價') || r.title.includes('五折') ? '5 折' : '兌換一杯'}</span></span>
               <strong className="productName">{r.title}</strong>
               <span className="price">{r.pointsCost} 點</span>
               <button className="btn primary cardBtn" disabled={busy || balance < r.pointsCost} onClick={() => redeem(r.type, r.title)}>立即兌換</button>
@@ -1312,7 +1312,7 @@ html,body{background:#f6f5f0}
 .muted{color:rgba(31,41,37,.55);font-size:14px;line-height:1.55}
 .product{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
 .productList{display:flex;flex-direction:column;gap:12px}
-.productRow{display:flex;flex-direction:row;align-items:stretch;gap:16px;margin:0;padding:18px;background:#fffdf9;border:1px solid rgba(176,116,72,.35);border-radius:20px;box-shadow:none}
+.productRow{display:flex;flex-direction:row;align-items:stretch;gap:14px;margin:0;padding:16px;background:#fff;border:1px solid rgba(31,41,37,.07);border-radius:20px;box-shadow:none}
 .productTile{width:88px;height:88px;flex:none;align-self:center;font-size:42px;margin:0;border-radius:16px}
 .productBody{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px}
 .productBody .productName{font-size:18px}
@@ -1323,14 +1323,14 @@ html,body{background:#f6f5f0}
 .productCardBtn{width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:transform .12s ease,box-shadow .12s ease}
 .productCardBtn:active{transform:scale(.985)}
 .productCardBtn:disabled{opacity:.55;cursor:not-allowed}
-.productPhoto{width:88px;height:88px;flex:none;align-self:center;object-fit:cover;border-radius:16px;background:var(--mist)}
+.productMedia{position:relative;width:96px;flex:none;align-self:center;padding-top:20px}.productPhoto{width:96px;height:88px;display:block;object-fit:contain;background:transparent}.mediaLabel{position:absolute;left:0;top:0;padding:2px 8px;border-radius:999px;background:var(--forest);color:#fff;font-size:12px;font-weight:800;line-height:1.5}
 .productHint{flex:none;color:#b85c2e;font-weight:700;font-size:15px;white-space:nowrap}
 .iconTile{width:52px;height:52px;border-radius:12px;background:var(--mist);display:grid;place-items:center;font-size:27px;margin-bottom:6px}
 .rewardCard{overflow:hidden}
-.rewardPhoto{width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:16px;background:var(--mist);margin-bottom:2px}
+.rewardMedia{position:relative;width:100%;display:block;padding-top:22px}.rewardPhoto{width:100%;height:132px;display:block;object-fit:contain;background:transparent;margin-bottom:2px}
 .voucherRow{align-items:center;gap:12px}
 .voucherRow strong{flex:1 1 auto}
-.voucherThumb{width:56px;height:56px;flex:none;object-fit:cover;border-radius:12px;background:var(--mist)}
+.voucherThumb{width:64px;height:52px;flex:none;object-fit:contain;background:transparent}
 .productName{font-size:16px;font-weight:800;line-height:1.35;color:var(--ink)}
 .productDesc{margin:0}
 .grams{color:var(--ink);font-weight:800;white-space:nowrap}
@@ -1400,7 +1400,7 @@ button.chip{cursor:pointer}
 .sheetHandle{width:40px;height:5px;border-radius:999px;background:var(--mist);margin:2px auto 14px;flex:none}
 .sheet h2{margin-top:0}
 .sheetTitleRow{display:flex;align-items:center;gap:12px}
-.sheetThumb{width:48px;height:48px;flex:0 0 48px;object-fit:cover;border-radius:12px;border:1px solid rgba(31,41,37,.08)}
+.sheetThumb{width:64px;height:52px;flex:0 0 64px;object-fit:contain;background:transparent}
 .sheetTitleText{min-width:0}
 .sheetTitleText h2{margin:0 0 2px}
 .sheetTitleText p{margin:0}
@@ -1472,5 +1472,5 @@ button.chip{cursor:pointer}
 .bottomBarStatus{flex:1 1 auto;min-width:0;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bottomBarBtn{flex:none;min-height:48px;border:0;border-radius:999px;background:#c96a3b;color:#fff;font-size:15px;font-weight:700;padding:12px 22px;cursor:pointer;white-space:nowrap}
 .bottomBarBtn:disabled{opacity:.45;cursor:not-allowed}
-@media (max-width:380px){.nav button{font-size:12px}.balance{font-size:60px}.grid2{gap:10px}.productName{font-size:16px}.productRow{gap:12px;padding:14px}.productPhoto{width:72px;height:72px}.slotGrid{grid-template-columns:repeat(3,1fr)}}
+@media (max-width:380px){.nav button{font-size:12px}.balance{font-size:60px}.grid2{gap:10px}.productName{font-size:16px}.productRow{gap:12px;padding:14px}.productMedia{width:80px}.productPhoto{width:80px;height:76px}.slotGrid{grid-template-columns:repeat(3,1fr)}}
 `;
