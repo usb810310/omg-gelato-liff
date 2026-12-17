@@ -182,15 +182,14 @@ function pickupDayAvailable(hours: BusinessHours | null, day: PickupDay, at = ne
   return pickupSlots(hours, day, at, announcements).some((s) => !s.disabled) || (day === 'today' && canImmediatePickup(hours, at, announcements));
 }
 
-// ---- 營業狀態統一文案（2026-12-17 文案表七狀態）----
-type ShopDisplay = { label: string; detail: string; tone: 'open' | 'closed' | 'loading' };
-// 直接用 lib 統一文案表（含公告店休解析），優先序：臨時店休（特殊日期或
-// 公告）> 公休 > 暫停接單。以前首頁自己判、且先判暫停又沒訂閱公告，
-// 才會兩頁寫臨時店休、首頁寫暫停接單中。
-function shopDisplay(hours: BusinessHours | null, hoursLoaded: boolean, at = new Date(), announcements?: Announcement[] | null): ShopDisplay {
-  if (!hoursLoaded) return { label: '載入中…', detail: '確認營業狀態中', tone: 'loading' };
-  const status = getShopStatus(hours, at, announcements);
-  return { label: status.label, detail: status.detail, tone: status.kind === 'open' ? 'open' : 'closed' };
+// ---- 首頁通知卡（2026-12-17 店主定案）----
+// 店休公告不要塞在綠色頁首每頁提示。頁首回到 logo＋店名＋鈴鐺；只有
+// 臨時店休／公休／暫停接單時，首頁最上方跳一張像推播通知的浮動小卡，
+// 可關閉、當天不再跳（key 含日期＋狀態內容，隔天或新公告再出現）。
+// 營業中／尚未營業／已打烊是日常狀態，不跳卡避免天天煩客人。
+const NOTICE_CARD_KINDS = new Set(['special-closed', 'regular-closed', 'paused']);
+function statusNoticeKey(dateKey: string, kind: string, label: string, detail: string) {
+  return `omg-liff-v2-status-notice-dismissed:${dateKey}:${kind}:${label}:${detail}`;
 }
 
 function NavIcon({ tab, active }: { tab: Tab; active: boolean }) {
@@ -261,6 +260,8 @@ export default function LiffV2() {
   const [qrScannedAt, setQrScannedAt] = useState(0);
   const [qrUsedAt, setQrUsedAt] = useState(0);
   const [noticesOpen, setNoticesOpen] = useState(false);
+  const [noticeDismissedKey, setNoticeDismissedKey] = useState(''); // 已關閉的通知卡 key（讀 localStorage 後才顯示，避免閃現）
+  const [noticeCheckedKey, setNoticeCheckedKey] = useState('');
   const [noticesSeenAt, setNoticesSeenAt] = useState(0);
   const seenPointsRef = useRef<Set<string> | null>(null);
   const seenOrdersRef = useRef<Map<string, string> | null>(null);
@@ -320,7 +321,22 @@ export default function LiffV2() {
   }, []);
 
   const shop = useMemo(() => getShopStatus(hours, new Date(now), announcements), [hours, now, announcements]);
-  const shopInfo = useMemo(() => shopDisplay(hours, hoursLoaded, new Date(now), announcements), [hours, hoursLoaded, now, announcements]);
+  // 通知卡：只在首頁、只在店休／公休／暫停接單時出現；載入中不跳。
+  const noticeCard = hoursLoaded && NOTICE_CARD_KINDS.has(shop.kind)
+    ? { title: shop.label, detail: shop.detail, key: statusNoticeKey(taipeiClock(0, new Date(now)).dateKey, shop.kind, shop.label, shop.detail) }
+    : null;
+  const showNoticeCard = Boolean(noticeCard && noticeCheckedKey === noticeCard.key && noticeDismissedKey !== noticeCard.key);
+  useEffect(() => {
+    if (!noticeCard) return;
+    try { if (localStorage.getItem(noticeCard.key) === '1') setNoticeDismissedKey(noticeCard.key); } catch { /* ignore */ }
+    setNoticeCheckedKey(noticeCard.key);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [noticeCard?.key]);
+  const dismissNoticeCard = () => {
+    if (!noticeCard) return;
+    setNoticeDismissedKey(noticeCard.key);
+    try { localStorage.setItem(noticeCard.key, '1'); } catch { /* ignore */ }
+  };
   const balance = Math.max(0, points?.balance ?? 0);
   // 總點數一直累積、不封頂不歸零；進度條以 100 點為一循環顯示目前段
   // （餘數/100），兌換扣點後餘額保留，下方券依各自成本判斷可否兌換。
@@ -833,20 +849,18 @@ export default function LiffV2() {
   return (
     <main className="liffv2">
       <style>{CSS}</style>
-      <header className="pageHead">
+      {tab === 'home' && (<header className="pageHead">
         <div className="pageHeadRow">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img className="brandLogo" src={OMG_LOGO} alt="OMG! On My Gelato" />
-          <span className="shopStatus" role="status" aria-label={`${shopInfo.label}，${shopInfo.detail}`}>
-            <span className={`shop ${shopInfo.tone}`}>{shopInfo.label}</span>
-            <span className="shopDetail">{shopInfo.detail}</span>
-          </span>
+          <span className="brandName">OMG! Gelato</span>
+          <span className="pageHeadSpacer" />
           <button type="button" className="bellBtn" aria-label={unreadNotices ? `事件通知，${unreadNotices} 封未讀` : '事件通知'} onClick={openNotices}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9" /><path d="M10 20a2.2 2.2 0 0 0 4 0" /></svg>
             {unreadNotices > 0 && <span className="bellBadge">{unreadNotices > 9 ? '9+' : unreadNotices}</span>}
           </button>
         </div>
-      </header>
+      </header>)}
       {status && <div className="notice"><p>{status}</p>{needsLogin && <button className="loginBtn" onClick={manualLogin}>使用 LINE 登入</button>}</div>}
       {toast && <div className="toast">{toast}</div>}
       {noticesOpen && (
@@ -900,6 +914,17 @@ export default function LiffV2() {
 
       {tab === 'home' && (
         <section>
+          {showNoticeCard && noticeCard && (
+            <div className="statusNotice" role="status" aria-label={`${noticeCard.title}，${noticeCard.detail}`}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img className="statusNoticeLogo" src={OMG_LOGO} alt="" />
+              <span className="statusNoticeBody">
+                <span className="statusNoticeTop"><strong>{noticeCard.title}</strong><span className="statusNoticeTime">現在</span></span>
+                <span className="statusNoticeDetail">{noticeCard.detail}</span>
+              </span>
+              <button type="button" className="statusNoticeClose" aria-label="關閉公告" onClick={dismissNoticeCard}>×</button>
+            </div>
+          )}
           <nav className="catNav" aria-label="點餐分類">
             <button type="button" onClick={() => document.getElementById('omg-flavors')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>今日口味</button>
             <button type="button" onClick={() => document.getElementById('omg-order')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>線上點餐</button>
@@ -910,6 +935,7 @@ export default function LiffV2() {
             <span key={f.id} className={`chip ${f.soldOut && shop.isOpen ? 'soldout' : ''}`}>{f.name}{f.soldOut && shop.isOpen ? '・售完' : ''}</span>
           )) : <p className="muted">今日口味尚未上架</p>}</div>
           <div className="sectionRow" id="omg-order"><h2>線上點餐</h2><span className="sectionNote">現場付款</span></div>
+          {hoursLoaded && !todayAvailable && !showNoticeCard && <p className="orderHint">{todayUnavailableReason}</p>}
           <div className="productList">
           {PRODUCTS.map((p) => (
             <button key={p.name} type="button" className="card productRow productCardBtn" disabled={submitting}
@@ -958,7 +984,7 @@ export default function LiffV2() {
       )}
 
       {tab === 'points' && (
-        <section>
+        <section className="tabTop">
           <article className="pointsCard">
             {legacyCard?.transferred && <span className="transferWatermark" aria-hidden="true">轉移Get</span>}
             <p className="pointsKicker">MY POINTS</p>
@@ -1046,7 +1072,7 @@ export default function LiffV2() {
       )}
 
       {tab === 'qr' && (
-        <section className="center">
+        <section className="center tabTop">
           <article className="card center qrCard">
             {qr ? <img src={qr.dataUrl} alt="會員碼" width={240} height={240} /> : <p className="muted">{profile ? '會員碼產生中…' : '登入 LINE 後自動產生會員碼'}</p>}
             <p className="muted">{profile?.memberNo ? `會員編號 ${profile.memberNo}・` : ''}{qrLeft} 秒後自動刷新</p>
@@ -1060,7 +1086,7 @@ export default function LiffV2() {
       )}
 
       {tab === 'service' && (
-        <section>
+        <section className="tabTop">
           <h2>我的訂單</h2>
           {highlightOrderNo && (
             <div className="notice"><p>{orders.some((o) => String(o.orderNo) === highlightOrderNo)
@@ -1120,12 +1146,12 @@ export default function LiffV2() {
             <button className="btn primary big" disabled={busy || !wish.trim()} onClick={submitWish}>送出許願</button>
           </article>
           <h2>門市資訊</h2>
-          <article className="card"><p>宜蘭縣羅東鎮大新里和平路 79 號</p><p className="muted">{shopInfo.label}・{shopInfo.detail}</p></article>
+          <article className="card"><p>宜蘭縣羅東鎮大新里和平路 79 號</p><p className="muted">{hoursLoaded ? `${shop.label}・${shop.detail}` : '確認營業狀態中…'}</p></article>
         </section>
       )}
 
       {tab === 'member' && (
-        <section>
+        <section className="tabTop">
           <article className="card center">
             {profile?.pictureUrl && <img className="avatar" src={profile.pictureUrl} alt="" width={72} height={72} />}
             <h2>{profile?.displayName || '會員'}</h2>
@@ -1276,12 +1302,21 @@ html,body{background:#f6f5f0}
 .kicker{font-size:12px;letter-spacing:.2em;color:#eda27a;font-weight:700;margin:0;white-space:nowrap}
 .liffv2 h2{font-size:18px;font-weight:800;margin:24px 0 12px;line-height:1.3;color:var(--ink)}
 .liffv2 h3{font-size:16px;font-weight:800;margin:0 0 8px;line-height:1.35;color:var(--ink)}
-.shopStatus{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:4px}
-.shop{flex:none;padding:6px 12px;border-radius:999px;font-weight:800;font-size:14px;white-space:nowrap;line-height:1.3}
-.shop.open{background:#fff;color:var(--forest)}
-.shop.closed{background:var(--terracotta);color:#fff}
-.shop.loading{background:var(--mist);color:var(--forest)}
-.shopDetail{max-width:100%;color:rgba(255,255,255,.85);font-size:13px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tabTop{padding-top:2px}
+.tabTop>h2:first-child{margin-top:2px}
+.tabTop>.card:first-child,.tabTop>.pointsCard:first-child{margin-top:0}
+.brandName{font-size:18px;font-weight:800;letter-spacing:.01em;white-space:nowrap}
+.pageHeadSpacer{flex:1 1 auto}
+.statusNotice{display:flex;align-items:flex-start;gap:12px;background:#fff;border:1px solid rgba(31,41,37,.06);border-radius:20px;padding:14px 8px 14px 14px;margin-bottom:14px;box-shadow:0 12px 32px rgba(31,41,37,.14);animation:noticeIn .28s ease-out}
+@keyframes noticeIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
+.statusNoticeLogo{width:40px;height:40px;flex:none;object-fit:contain;background:var(--mist);border-radius:12px;padding:4px}
+.statusNoticeBody{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px;padding-top:1px}
+.statusNoticeTop{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.statusNoticeTop strong{font-size:16px;font-weight:800;line-height:1.35;color:var(--ink)}
+.statusNoticeTime{flex:none;font-size:13px;color:rgba(31,41,37,.45)}
+.statusNoticeDetail{font-size:14px;line-height:1.5;color:rgba(31,41,37,.62)}
+.statusNoticeClose{flex:none;width:44px;height:44px;min-height:44px;margin:-8px -2px 0 0;border:0;border-radius:999px;background:transparent;color:rgba(31,41,37,.45);font-size:22px;line-height:1;cursor:pointer;padding:0}
+.orderHint{margin:-4px 0 12px;font-size:14px;font-weight:600;color:var(--terracotta)}
 .catNav{position:sticky;top:0;z-index:15;display:flex;gap:24px;overflow-x:auto;margin:0 -18px;padding:0 18px;background:rgba(246,245,240,.95);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid rgba(31,41,37,.1);scrollbar-width:none}
 .catNav::-webkit-scrollbar{display:none}
 .catNav button{flex:none;min-height:48px;border:0;border-bottom:2px solid transparent;background:transparent;padding:0 2px;font-size:14px;font-weight:600;color:rgba(31,41,37,.5);cursor:pointer}
