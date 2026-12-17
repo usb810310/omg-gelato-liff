@@ -3,7 +3,7 @@
 // OMG LIFF v2：五分頁導航（首頁/點數兌換/會員碼/服務/會員中心），接現有後端 API。
 // 視覺：店主上傳規範 token（ink #1f2925／forest #173f35／terracotta #d96f3d／paper #f6f5f0／mist #e8ebe5、soft shadow、Inter+Noto Sans TC、mobile-first、safe-area、分類水平導覽、Bottom Sheet、購物車固定底部 CTA、tap target ≥44px、focus ring terracotta）；功能與真資料不變。
 // 資料來源：RTDB todayFlavors/businessHours/announcements（公開讀）＋ /api/*（LINE token 驗證）。
-// 取餐時間還原舊版設定：今天/明天、30 分鐘時段、營業時間連動、立即取餐。
+// 取餐時間：只訂今天（冰淇淋當天現做公布）、30 分鐘時段、立即取餐。
 // 付款：只現場付款（店主 2026-12-16 拍板）；推播只留下單完成小卡一則。
 // 營業狀態文案照 2026-12-17 統一文案表（七狀態），在本檔把 lib 的 label 對照轉換，不改 lib。
 // 小卡深連結：?tab=service&orderNo=...（查看訂單）、?tab=qr（會員碼；舊 ?tab=payment 亦相容）。
@@ -13,7 +13,7 @@ import liff from '@line/liff';
 import QRCode from 'qrcode';
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getDatabase, onValue, ref } from 'firebase/database';
-import { getShopStatus, specialDayFor, type BusinessHours } from '@/lib/business-hours';
+import { findClosureAnnouncement, getShopStatus, specialDayFor, TOMORROW_FRESH_NOTE, type Announcement, type BusinessHours } from '@/lib/business-hours';
 import { MEMBER_REWARD_OPTIONS } from '@/lib/member-rewards';
 import { HALF_OFF_DUO, HALF_OFF_SOLO, OMG_LOGO, PRODUCT_DUO, PRODUCT_SHARE, PRODUCT_SOLO } from './product-images';
 
@@ -124,9 +124,10 @@ function tabFromParam(value: string | null): Tab | null {
   return null;
 }
 
-// ---- 取餐時段（與舊版 public/menu + 後端 validatePickupSlot 同規則）----
-// 今天/明天兩天、30 分鐘為單位、時段由 businessHours（週排程+特殊日期+shopMode）決定、
-// 今天已過時段不可選、營業中可選「立即取餐」。無額外提前量（與舊版相同）。
+// ---- 取餐時段（與後端 validatePickupSlot 同規則）----
+// 只訂今天：冰淇淋當天現做、當天公布，今天口味不能訂明天（店主 2026-12-17）。
+// 30 分鐘為單位、時段由 businessHours（週排程+特殊日期+公告店休+shopMode）
+// 決定、已過時段不可選、營業中可選「立即取餐」。
 type PickupDay = 'today' | 'tomorrow';
 function taipeiClock(offsetDays = 0, at = new Date()) {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -147,13 +148,14 @@ function daySchedule(hours: BusinessHours | null, day: PickupDay, at = new Date(
   const special = specialDayFor(hours, clock.dateKey);
   return { clock, schedule: special ? { ...weekly, ...special, isSpecial: true } : { ...weekly, isSpecial: false } };
 }
-function pickupSlots(hours: BusinessHours | null, day: PickupDay, at = new Date()): Array<{ slot: string; disabled: boolean }> {
-  if (!hours) return [];
+function pickupSlots(hours: BusinessHours | null, day: PickupDay, at = new Date(), announcements?: Announcement[] | null): Array<{ slot: string; disabled: boolean }> {
+  if (!hours || day === 'tomorrow') return []; // 明日當天現做公布，不可預訂
   const mode = hours.shopMode || (hours.shopClosed ? 'off' : 'auto');
   if (mode === 'off') return [];
   if (mode === 'closed' && day === 'today') return [];
   const { clock, schedule } = daySchedule(hours, day, at);
   if (schedule.isSpecial && schedule.open === false) return [];
+  if (findClosureAnnouncement(announcements, clock.dateKey, at)) return []; // 公告臨時店休
   const forcedOpen = mode === 'open' && day === 'today' && !schedule.isSpecial;
   if (!schedule.open && !forcedOpen) return [];
   const nowMinutes = taipeiClock(0, at).minutes;
@@ -164,73 +166,20 @@ function pickupSlots(hours: BusinessHours | null, day: PickupDay, at = new Date(
   void clock;
   return slots;
 }
-function canImmediatePickup(hours: BusinessHours | null, at = new Date()) {
+function canImmediatePickup(hours: BusinessHours | null, at = new Date(), announcements?: Announcement[] | null) {
   if (!hours) return false;
   const mode = hours.shopMode || (hours.shopClosed ? 'off' : 'auto');
   if (mode === 'off' || mode === 'closed') return false;
-  const { schedule } = daySchedule(hours, 'today', at);
+  const { clock, schedule } = daySchedule(hours, 'today', at);
   if (schedule.isSpecial && schedule.open === false) return false;
+  if (findClosureAnnouncement(announcements, clock.dateKey, at)) return false;
   const forcedOpen = mode === 'open' && !schedule.isSpecial;
   if (!schedule.open && !forcedOpen) return false;
   const minutes = taipeiClock(0, at).minutes;
   return minutes >= toMinutes(schedule.start || '13:00') && minutes < toMinutes(schedule.end || '20:00');
 }
-function pickupDayAvailable(hours: BusinessHours | null, day: PickupDay, at = new Date()) {
-  return pickupSlots(hours, day, at).some((s) => !s.disabled) || (day === 'today' && canImmediatePickup(hours, at));
-}
-
-// ---- 營業狀態統一文案（2026-12-17 文案表七狀態）----
-// lib/business-hours 的 label 是「今日營業中／尚未營業／今日店休／臨時店休」等，
-// 且 shopMode off/closed（暫停接單）不在 label 裡；客人頁在此對照轉成文案表，
-// 不改 lib（關鍵字那邊另行對齊）。detail 只給一行。
-function scheduleForOffset(hours: BusinessHours, offsetDays: number, at = new Date()) {
-  const clock = taipeiClock(offsetDays, at);
-  const weekly = { open: true, start: '13:00', end: '20:00', ...((hours as Record<string, unknown>)[clock.dayKey] as object || {}) } as { open?: boolean; start?: string; end?: string };
-  const special = specialDayFor(hours, clock.dateKey);
-  const schedule = (special ? { ...weekly, ...special, isSpecial: true } : { ...weekly, isSpecial: false }) as { open?: boolean; start?: string; end?: string; reason?: string; isSpecial: boolean };
-  return { clock, schedule };
-}
-function nextOpeningText(hours: BusinessHours, at = new Date()) {
-  const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
-  for (let offset = 1; offset <= 7; offset += 1) {
-    const { clock, schedule } = scheduleForOffset(hours, offset, at);
-    if (!schedule.open) continue;
-    const [y, m, d] = clock.dateKey.split('-').map(Number);
-    const weekday = weekdays[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
-    return `${m}月${d}日（${weekday}）${schedule.start || '13:00'}–${schedule.end || '20:00'}`;
-  }
-  return '';
-}
-type ShopDisplay = { label: string; detail: string; tone: 'open' | 'closed' | 'loading' };
-function shopDisplay(hours: BusinessHours | null, hoursLoaded: boolean, at = new Date()): ShopDisplay {
-  if (!hoursLoaded) return { label: '載入中…', detail: '確認營業狀態中', tone: 'loading' };
-  if (!hours) return { label: '暫停接單中', detail: '無法確認營業時間，請稍後再試', tone: 'closed' };
-  const mode = hours.shopMode || (hours.shopClosed ? 'off' : 'auto');
-  if (mode === 'off') return { label: '暫停接單中', detail: '目前暫停線上點餐', tone: 'closed' };
-  if (mode === 'closed') {
-    return { label: '暫停接單中', detail: pickupDayAvailable(hours, 'tomorrow', at) ? '今日線上接單已截止，可預訂明日取餐' : '今日線上接單已截止', tone: 'closed' };
-  }
-  const { schedule: today } = scheduleForOffset(hours, 0, at);
-  const start = today.start || '13:00';
-  const end = today.end || '20:00';
-  if (today.isSpecial && today.open === false) {
-    const next = nextOpeningText(hours, at);
-    return { label: '今日臨時店休', detail: today.reason || (next ? `下次營業：${next}` : '請查看營業時間'), tone: 'closed' };
-  }
-  const effectiveOpen = Boolean(today.open) || mode === 'open';
-  if (!effectiveOpen) {
-    const next = nextOpeningText(hours, at);
-    return { label: '今日公休', detail: next ? `下次營業：${next}` : '請查看營業時間', tone: 'closed' };
-  }
-  const minutes = taipeiClock(0, at).minutes;
-  if (minutes < toMinutes(start)) return { label: `今日 ${start} 開始營業`, detail: `可先預訂，${start} 後取餐`, tone: 'closed' };
-  if (minutes < toMinutes(end)) return { label: '營業中', detail: `今日 ${start}–${end}`, tone: 'open' };
-  const { schedule: tomorrow } = scheduleForOffset(hours, 1, at);
-  if (tomorrow.open) {
-    return { label: '今日已打烊', detail: `明日 ${tomorrow.start || '13:00'} 開始營業`, tone: 'closed' };
-  }
-  const next = nextOpeningText(hours, at);
-  return { label: '今日已打烊', detail: next ? `下次營業：${next}` : '請查看營業時間', tone: 'closed' };
+function pickupDayAvailable(hours: BusinessHours | null, day: PickupDay, at = new Date(), announcements?: Announcement[] | null) {
+  return pickupSlots(hours, day, at, announcements).some((s) => !s.disabled) || (day === 'today' && canImmediatePickup(hours, at, announcements));
 }
 
 function NavIcon({ tab, active }: { tab: Tab; active: boolean }) {
@@ -276,6 +225,7 @@ export default function LiffV2() {
   const [flavorsLoaded, setFlavorsLoaded] = useState(false); // 資料回來前不顯示「尚未上架」
   const [hours, setHours] = useState<BusinessHours | null>(null);
   const [hoursLoaded, setHoursLoaded] = useState(false); // 資料回來前膠囊顯示「載入中…」，不閃錯誤狀態
+  const [announcements, setAnnouncements] = useState<Announcement[]>([]); // 公告店休判定與口味/營業頁一致
   const [points, setPoints] = useState<Points | null>(null);
   const [legacyCard, setLegacyCard] = useState<LegacyCardTransfer | null>(null);
   const [legacyCardError, setLegacyCardError] = useState(false);
@@ -293,7 +243,7 @@ export default function LiffV2() {
   const [pickupDay, setPickupDay] = useState<PickupDay>('today');
   const [pickupSlot, setPickupSlot] = useState(''); // 'immediate' 或 'H:MM'（30 分鐘時段）
   const [customerNote, setCustomerNote] = useState('');
-  const [checkoutOpen, setCheckoutOpen] = useState(false); // 送出前確認視窗：選今天/明天與取餐時段，按確認才真的送出
+  const [checkoutOpen, setCheckoutOpen] = useState(false); // 送出前確認視窗：選今日取餐時段，按確認才真的送出
   const [voucherQr, setVoucherQr] = useState<{ voucherId: string; dataUrl: string; expiresAt: number } | null>(null);
   const [voucherQrBusy, setVoucherQrBusy] = useState('');
   const [qr, setQr] = useState<{ dataUrl: string; expiresAt: number; token: string } | null>(null);
@@ -358,32 +308,35 @@ export default function LiffV2() {
     } catch { /* ignore */ }
   }, []);
 
-  const shop = useMemo(() => getShopStatus(hours, new Date(now)), [hours, now]);
-  const shopInfo = useMemo(() => shopDisplay(hours, hoursLoaded, new Date(now)), [hours, hoursLoaded, now]);
+  const shop = useMemo(() => getShopStatus(hours, new Date(now), announcements), [hours, now, announcements]);
   const balance = Math.max(0, points?.balance ?? 0);
   // 總點數一直累積、不封頂不歸零；進度條以 100 點為一循環顯示目前段
   // （餘數/100），兌換扣點後餘額保留，下方券依各自成本判斷可否兌換。
   const segmentPoints = balance % 100;
   const cartTotal = cart.reduce((s, i) => s + i.price * i.qty, 0);
   const cartPoints = cart.reduce((s, i) => s + i.points * i.qty, 0);
-  // 取餐時段（舊版規則）：今天/明天、30 分鐘、營業時間連動、立即取餐
-  const slotsToday = useMemo(() => pickupSlots(hours, 'today', new Date(now)), [hours, now]);
-  const slotsTomorrow = useMemo(() => pickupSlots(hours, 'tomorrow', new Date(now)), [hours, now]);
-  const slots = pickupDay === 'today' ? slotsToday : slotsTomorrow;
-  const immediateAvailable = useMemo(() => canImmediatePickup(hours, new Date(now)), [hours, now]);
-  const pickupDateKey = taipeiClock(pickupDay === 'tomorrow' ? 1 : 0, new Date(now)).dateKey;
-  const pickupLabel = pickupSlot === 'immediate' ? '立即取餐' : pickupSlot ? `${pickupDay === 'tomorrow' ? '明天' : '今天'} ${pickupSlot}` : '';
+  // 取餐時段：只訂今天，30 分鐘、營業時間連動、立即取餐
+  const slots = useMemo(() => pickupSlots(hours, 'today', new Date(now), announcements), [hours, now, announcements]);
+  const immediateAvailable = useMemo(() => canImmediatePickup(hours, new Date(now), announcements), [hours, now, announcements]);
+  const pickupDateKey = taipeiClock(0, new Date(now)).dateKey;
+  const pickupLabel = pickupSlot === 'immediate' ? '立即取餐' : pickupSlot ? `今天 ${pickupSlot}` : '';
+  const todayAvailable = pickupDayAvailable(hours, 'today', new Date(now), announcements);
+  // 今天不能訂的原因（結帳視窗與送出鈕共用，文案對應真實狀態）
+  const todayUnavailableReason = !hoursLoaded ? '確認營業時間中…'
+    : shop.kind === 'special-closed' ? '今日臨時店休，無法線上訂購'
+    : shop.kind === 'regular-closed' ? '今日公休，無法線上訂購'
+    : shop.kind === 'paused' ? '目前暫停接單，無法線上訂購'
+    : shop.kind === 'after-close' ? '今日已打烊，無法線上訂購'
+    : '今日時段已滿或已過，無法線上訂購';
   // 送出前緩衝：不再自動選第一個時段。購物車按「送出訂單」先跳確認視窗，
-  // 客人自己選今天/明天與時段，按「確認送出」才真的下單，避免按了就出去。
-  // 若已選時段因時間流逝失效，清掉讓客人重選；日期不可選時切到可選的那天。
+  // 客人自己選今日時段，按「確認送出」才真的下單，避免按了就出去。
+  // 若已選時段因時間流逝失效，清掉讓客人重選。
   useEffect(() => {
+    if (pickupDay !== 'today') { setPickupDay('today'); setPickupSlot(''); return; }
     if (!hours || !cart.length) return;
-    const day: PickupDay = pickupDayAvailable(hours, pickupDay, new Date(now)) ? pickupDay
-      : pickupDayAvailable(hours, 'today', new Date(now)) ? 'today' : 'tomorrow';
-    if (day !== pickupDay) { setPickupDay(day); setPickupSlot(''); return; }
     if (pickupSlot) {
       const valid = pickupSlot === 'immediate'
-        ? day === 'today' && immediateAvailable
+        ? immediateAvailable
         : slots.some((x) => x.slot === pickupSlot && !x.disabled);
       if (!valid) setPickupSlot('');
     }
@@ -472,7 +425,11 @@ export default function LiffV2() {
       setFlavorsLoaded(true);
     }, () => setFlavorsLoaded(true));
     const off2 = onValue(ref(db(), 'businessHours'), (snap) => { setHours(snap.val() as BusinessHours | null); setHoursLoaded(true); }, () => setHoursLoaded(true));
-    return () => { off1(); off2(); };
+    const off3 = onValue(ref(db(), 'announcements'), (snap) => {
+      const val = snap.val() || {};
+      setAnnouncements(Object.values(val).filter((v) => v && typeof v === 'object') as Announcement[]);
+    }, () => setAnnouncements([]));
+    return () => { off1(); off2(); off3(); };
   }, []);
 
   useEffect(() => {
@@ -864,20 +821,18 @@ export default function LiffV2() {
   return (
     <main className="liffv2">
       <style>{CSS}</style>
-      <header className="pageHead">
+      {tab === 'home' && (<header className="pageHead">
         <div className="pageHeadRow">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img className="brandLogo" src={OMG_LOGO} alt="OMG! On My Gelato" />
-          <span className="shopStatus" role="status" aria-label={`${shopInfo.label}，${shopInfo.detail}`}>
-            <span className={`shop ${shopInfo.tone}`}>{shopInfo.label}</span>
-            <span className="shopDetail">{shopInfo.detail}</span>
-          </span>
+          <img className="brandLogo" src={OMG_LOGO} alt="OMG On My Gelato" />
+          <span className="brandName"><strong>OMG</strong><span className="brandSub">On My Gelato</span></span>
+          <span className="pageHeadSpacer" />
           <button type="button" className="bellBtn" aria-label={unreadNotices ? `事件通知，${unreadNotices} 封未讀` : '事件通知'} onClick={openNotices}>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9" /><path d="M10 20a2.2 2.2 0 0 0 4 0" /></svg>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9" /><path d="M10 20a2.2 2.2 0 0 0 4 0" /></svg><span>通知</span>
             {unreadNotices > 0 && <span className="bellBadge">{unreadNotices > 9 ? '9+' : unreadNotices}</span>}
           </button>
         </div>
-      </header>
+      </header>)}
       {status && <div className="notice"><p>{status}</p>{needsLogin && <button className="loginBtn" onClick={manualLogin}>使用 LINE 登入</button>}</div>}
       {toast && <div className="toast">{toast}</div>}
       {noticesOpen && (
@@ -930,7 +885,11 @@ export default function LiffV2() {
       )}
 
       {tab === 'home' && (
-        <section>
+        <section className="homeSection">
+          <p className="statusLine" role="status">
+            <span className={`statusDot ${!hoursLoaded ? 'dotLoading' : shop.kind === 'open' ? 'dotOpen' : shop.kind === 'before-open' ? 'dotSoon' : shop.kind === 'after-close' || shop.kind === 'unknown' ? 'dotClosed' : 'dotPaused'}`} aria-hidden="true" />
+            <span>{!hoursLoaded ? '確認營業時間中…' : `${shop.label}${shop.detail ? `・${shop.detail}` : ''}`}</span>
+          </p>
           <nav className="catNav" aria-label="點餐分類">
             <button type="button" onClick={() => document.getElementById('omg-flavors')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>今日口味</button>
             <button type="button" onClick={() => document.getElementById('omg-order')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>線上點餐</button>
@@ -948,11 +907,13 @@ export default function LiffV2() {
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img className="productPhoto" src={p.image} alt={p.name} />
               <span className="productBody">
-                <strong className="productName">{p.name}</strong>
+                <span className="productTop">
+                  <strong className="productName">{p.name}</strong>
+                  <span className="price">${p.price}</span>
+                </span>
                 <span className="muted productDesc">{p.desc}・<span className="nowrap"><strong className="grams">{p.grams}g ±</strong></span>{p.note ? `・${p.note}` : ''}{p.points > 0 ? <span className="nowrap">・回饋 {p.points} 點</span> : ''}</span>
                 <span className="productFooter">
-                  <span className="price">${p.price}</span>
-                  <span className="productHint">點此選口味 ›</span>
+                  <span className="productHint">{p.name.includes('雙重奏') ? '立即搭配 →' : p.name.includes('分享盒') ? '組裝分享盒 →' : '選口味 →'}</span>
                 </span>
               </span>
             </button>
@@ -980,16 +941,20 @@ export default function LiffV2() {
               <input className="input" style={{ marginTop: 12 }} value={customerNote} maxLength={120} disabled={submitting}
                 onChange={(e) => setCustomerNote(e.target.value)} placeholder="給店家的備註（選填）" />
               <p className="row" style={{ marginTop: 12 }}><span className="muted">現場付款{cartPoints > 0 ? `・付款完成後回饋 ${cartPoints} 點` : ''}</span><strong className="amount">${cartTotal}</strong></p>
-              <button className="btn primary big submitBtn" disabled={busy || submitting} onClick={() => setCheckoutOpen(true)} aria-live="polite">
-                {submitting ? <><span className="spinner small" aria-hidden="true" />正在送出，請稍候，勿重新下單</>
-                  : `送出訂單・$${cartTotal}`}</button>
             </article>
           )}
+          <div className="bottomBar" role="region" aria-label="訂購狀態">
+            <span className="bottomBarStatus">{cart.length > 0 ? `合計 $${cartTotal}・現場付款` : !hoursLoaded ? '確認營業時間中…' : shop.kind === 'special-closed' ? '門市店休中・暫停接單' : shop.kind === 'regular-closed' ? '今日公休・暫停接單' : shop.kind === 'paused' ? '暫停接單中' : shop.kind === 'open' ? '營業中・今日可訂購' : shop.kind === 'before-open' ? '尚未營業・可預訂今日取餐' : shop.kind === 'after-close' ? '今日已打烊' : shop.label}</span>
+            <button type="button" className="bottomBarBtn" disabled={busy || submitting || (cart.length === 0 && hoursLoaded && !todayAvailable)}
+              onClick={() => cart.length > 0 ? setCheckoutOpen(true) : document.getElementById('omg-order')?.scrollIntoView({ behavior: 'smooth', block: 'start' })} aria-live="polite">
+              {submitting ? '正在送出，請稍候' : cart.length > 0 ? `送出訂單・$${cartTotal}` : `點選口味（${cart.reduce((sum, i) => sum + i.qty, 0)}）`}
+            </button>
+          </div>
         </section>
       )}
 
       {tab === 'points' && (
-        <section>
+        <section className="tabTop">
           <article className="pointsCard">
             {legacyCard?.transferred && <span className="transferWatermark" aria-hidden="true">轉移Get</span>}
             <p className="pointsKicker">MY POINTS</p>
@@ -1077,7 +1042,7 @@ export default function LiffV2() {
       )}
 
       {tab === 'qr' && (
-        <section className="center">
+        <section className="center tabTop">
           <article className="card center qrCard">
             {qr ? <img src={qr.dataUrl} alt="會員碼" width={240} height={240} /> : <p className="muted">{profile ? '會員碼產生中…' : '登入 LINE 後自動產生會員碼'}</p>}
             <p className="muted">{profile?.memberNo ? `會員編號 ${profile.memberNo}・` : ''}{qrLeft} 秒後自動刷新</p>
@@ -1091,7 +1056,7 @@ export default function LiffV2() {
       )}
 
       {tab === 'service' && (
-        <section>
+        <section className="tabTop">
           <h2>我的訂單</h2>
           {highlightOrderNo && (
             <div className="notice"><p>{orders.some((o) => String(o.orderNo) === highlightOrderNo)
@@ -1151,12 +1116,12 @@ export default function LiffV2() {
             <button className="btn primary big" disabled={busy || !wish.trim()} onClick={submitWish}>送出許願</button>
           </article>
           <h2>門市資訊</h2>
-          <article className="card"><p>宜蘭縣羅東鎮大新里和平路 79 號</p><p className="muted">{shopInfo.label}・{shopInfo.detail}</p></article>
+          <article className="card"><p>宜蘭縣羅東鎮大新里和平路 79 號</p><p className="muted">{hoursLoaded ? `${shop.label}・${shop.detail}` : '確認營業狀態中…'}</p></article>
         </section>
       )}
 
       {tab === 'member' && (
-        <section>
+        <section className="tabTop">
           <article className="card center">
             {profile?.pictureUrl && <img className="avatar" src={profile.pictureUrl} alt="" width={72} height={72} />}
             <h2>{profile?.displayName || '會員'}</h2>
@@ -1217,19 +1182,18 @@ export default function LiffV2() {
               {customerNote.trim() && <p className="muted">備註：{customerNote.trim()}</p>}
               <h3 style={{ marginTop: 18 }}>選擇取餐時間</h3>
               <div className="pickupTabs">
-                {(['today', 'tomorrow'] as PickupDay[]).map((day) => {
-                  const available = pickupDayAvailable(hours, day, new Date(now));
-                  return (
-                    <button key={day} type="button" disabled={!available || submitting}
-                      className={`pickupTab ${pickupDay === day ? 'sel' : ''}`}
-                      onClick={() => { setPickupDay(day); setPickupSlot(''); }}>
-                      {day === 'today' ? '今天' : '明天'}{available ? '' : '・無可選時段'}
-                    </button>
-                  );
-                })}
+                <button type="button" disabled={!todayAvailable || submitting}
+                  className={`pickupTab ${todayAvailable ? 'sel' : ''}`}
+                  onClick={() => { setPickupDay('today'); setPickupSlot(''); }}>
+                  今天{todayAvailable ? '' : `・${shop.kind === 'special-closed' ? '今日店休' : shop.kind === 'regular-closed' ? '今日公休' : shop.kind === 'paused' ? '暫停接單' : shop.kind === 'after-close' ? '已打烊' : '無可選時段'}`}
+                </button>
+                <button type="button" disabled className="pickupTab" aria-disabled="true">
+                  明天・當天公布
+                </button>
               </div>
+              <p className="muted">{TOMORROW_FRESH_NOTE}。</p>
               <div className="slotGrid">
-                {pickupDay === 'today' && immediateAvailable && (
+                {immediateAvailable && (
                   <button type="button" disabled={submitting} className={`slot immediate ${pickupSlot === 'immediate' ? 'sel' : ''}`}
                     onClick={() => setPickupSlot('immediate')}>⚡ 立即取餐</button>
                 )}
@@ -1238,14 +1202,14 @@ export default function LiffV2() {
                     className={`slot ${pickupSlot === slot ? 'sel' : ''}`}
                     onClick={() => setPickupSlot(slot)}>{slot}</button>
                 ))}
-                {!slots.length && <p className="muted slotEmpty">{hoursLoaded ? '這天店休或暫停接單，請改選其他日期' : '確認營業時間中…'}</p>}
+                {!slots.length && !immediateAvailable && <p className="muted slotEmpty">{todayUnavailableReason}</p>}
               </div>
-              <p className="muted">{pickupLabel ? `已選：${pickupLabel}取餐` : '請點選上方時段，選好才能確認送出'}</p>
+              {(pickupLabel || todayAvailable) && <p className="muted">{pickupLabel ? `已選：${pickupLabel}取餐` : '請點選上方時段，選好才能確認送出'}</p>}
             </div>
             <div className="sheetFooter">
               <button className="btn primary big" disabled={busy || submitting || !pickupSlot} onClick={submitOrder} aria-live="polite">
                 {submitting ? <><span className="spinner small" aria-hidden="true" />正在送出，請稍候，勿重新下單</>
-                  : pickupSlot ? `確認送出・${pickupLabel}取餐・$${cartTotal}` : '請先選擇取餐時間'}</button>
+                  : pickupSlot ? `確認送出・${pickupLabel}取餐・$${cartTotal}` : todayAvailable ? '請先選擇取餐時間' : todayUnavailableReason}</button>
               <button className="btn big sheetCancel" disabled={submitting} onClick={() => setCheckoutOpen(false)}>返回修改</button>
             </div>
           </div>
@@ -1303,17 +1267,17 @@ html,body{background:#f6f5f0}
 .liffv2 button,.liffv2 input,.liffv2 select{font:inherit}
 .liffv2 button{-webkit-tap-highlight-color:transparent;min-height:44px}
 .liffv2 button:focus-visible,.liffv2 input:focus-visible,.liffv2 select:focus-visible{outline:2px solid var(--terracotta);outline-offset:2px}
-.pageHead{margin-bottom:16px;background:var(--forest);color:#fff;border-radius:24px;padding:14px 16px;box-shadow:var(--soft)}
+.pageHead{margin-bottom:6px;background:transparent;color:var(--ink);padding:4px 2px 0}
 .pageHeadRow{display:flex;align-items:center;gap:12px}
 .kicker{font-size:12px;letter-spacing:.2em;color:#eda27a;font-weight:700;margin:0;white-space:nowrap}
 .liffv2 h2{font-size:18px;font-weight:800;margin:24px 0 12px;line-height:1.3;color:var(--ink)}
 .liffv2 h3{font-size:16px;font-weight:800;margin:0 0 8px;line-height:1.35;color:var(--ink)}
-.shopStatus{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:4px}
-.shop{flex:none;padding:6px 12px;border-radius:999px;font-weight:800;font-size:14px;white-space:nowrap;line-height:1.3}
-.shop.open{background:#fff;color:var(--forest)}
-.shop.closed{background:var(--terracotta);color:#fff}
-.shop.loading{background:var(--mist);color:var(--forest)}
-.shopDetail{max-width:100%;color:rgba(255,255,255,.85);font-size:13px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tabTop{padding-top:2px}
+.tabTop>h2:first-child{margin-top:2px}
+.tabTop>.card:first-child,.tabTop>.pointsCard:first-child{margin-top:0}
+.brandName{display:flex;align-items:baseline;gap:8px;white-space:nowrap}.brandName strong{font-size:20px;font-weight:800;letter-spacing:.04em;color:#6f655a}.brandSub{font-size:16px;font-weight:400;color:#9a8f83}
+.pageHeadSpacer{flex:1 1 auto}
+.orderHint{margin:-4px 0 12px;font-size:14px;font-weight:600;color:var(--terracotta)}
 .catNav{position:sticky;top:0;z-index:15;display:flex;gap:24px;overflow-x:auto;margin:0 -18px;padding:0 18px;background:rgba(246,245,240,.95);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid rgba(31,41,37,.1);scrollbar-width:none}
 .catNav::-webkit-scrollbar{display:none}
 .catNav button{flex:none;min-height:48px;border:0;border-bottom:2px solid transparent;background:transparent;padding:0 2px;font-size:14px;font-weight:600;color:rgba(31,41,37,.5);cursor:pointer}
@@ -1323,7 +1287,7 @@ html,body{background:#f6f5f0}
 .sectionRow h2{margin-bottom:12px}
 .sectionNote{color:rgba(31,41,37,.5);font-size:13px;white-space:nowrap}
 .card{background:#fff;border:1px solid rgba(31,41,37,.05);border-radius:16px;padding:18px;margin:10px 0;box-shadow:var(--soft)}
-.cartCard{margin-bottom:84px}
+.cartCard{margin-bottom:24px}.homeSection{padding-bottom:84px}
 .cartItem{padding:10px 0;border-bottom:1px solid rgba(31,41,37,.08)}
 .cartItemMain{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
 .cartItemName{flex:1 1 auto;min-width:0;line-height:1.45}
@@ -1341,19 +1305,19 @@ html,body{background:#f6f5f0}
 .muted{color:rgba(31,41,37,.55);font-size:14px;line-height:1.55}
 .product{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
 .productList{display:flex;flex-direction:column;gap:12px}
-.productRow{display:flex;flex-direction:row;align-items:stretch;gap:16px;margin:0;padding:16px}
+.productRow{display:flex;flex-direction:row;align-items:stretch;gap:16px;margin:0;padding:18px;background:#fffdf9;border:1px solid rgba(176,116,72,.35);border-radius:20px;box-shadow:none}
 .productTile{width:88px;height:88px;flex:none;align-self:center;font-size:42px;margin:0;border-radius:16px}
 .productBody{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px}
 .productBody .productName{font-size:18px}
 .productBody .productDesc{line-height:1.6}
-.productFooter{margin-top:auto;padding-top:10px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.productTop{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}.productFooter{margin-top:auto;padding-top:10px;display:flex;align-items:center;justify-content:flex-end;gap:12px}
 .productFooter .price{margin-top:0}
-.brandLogo{width:32px;height:44px;flex:none;object-fit:contain;background:#fff;border-radius:12px;padding:3px 6px}
+.brandLogo{width:30px;height:42px;flex:none;object-fit:contain}
 .productCardBtn{width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:transform .12s ease,box-shadow .12s ease}
 .productCardBtn:active{transform:scale(.985)}
 .productCardBtn:disabled{opacity:.55;cursor:not-allowed}
 .productPhoto{width:88px;height:88px;flex:none;align-self:center;object-fit:cover;border-radius:16px;background:var(--mist)}
-.productHint{flex:none;color:var(--terracotta);font-weight:700;font-size:14px;white-space:nowrap}
+.productHint{flex:none;color:#b85c2e;font-weight:700;font-size:15px;white-space:nowrap}
 .iconTile{width:52px;height:52px;border-radius:12px;background:var(--mist);display:grid;place-items:center;font-size:27px;margin-bottom:6px}
 .rewardCard{overflow:hidden}
 .rewardPhoto{width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:16px;background:var(--mist);margin-bottom:2px}
@@ -1365,7 +1329,7 @@ html,body{background:#f6f5f0}
 .grams{color:var(--ink);font-weight:800;white-space:nowrap}
 .nowrap{white-space:nowrap}
 .amount{flex:none;text-align:right;white-space:nowrap}
-.price{font-size:18px;font-weight:800;color:var(--forest);white-space:nowrap;flex:none;margin-top:4px}
+.price{font-size:22px;font-weight:800;color:var(--ink);white-space:nowrap;flex:none;line-height:1.2}
 .btn{flex:none;border:0;border-radius:12px;padding:10px 18px;background:var(--mist);color:var(--forest);font-weight:700;font-size:15px;white-space:nowrap;cursor:pointer;transition:background .15s ease,opacity .15s ease}
 .btn.primary{background:var(--terracotta);color:#fff}
 .btn.big{width:100%;min-height:48px;padding:14px;font-size:16px;margin-top:12px}
@@ -1476,8 +1440,8 @@ button.chip{cursor:pointer}
 .chatInputRow{display:flex;gap:8px;align-items:stretch}
 .chatInput{flex:1;min-width:0}
 .chatSend{flex:none;min-height:48px}
-.bellBtn{position:relative;width:44px;height:44px;min-height:44px;border:1px solid rgba(255,255,255,.35);border-radius:999px;background:rgba(255,255,255,.12);color:#fff;display:grid;place-items:center;cursor:pointer;padding:0}
-.bellBadge{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:var(--terracotta);color:#fff;font-size:12px;font-weight:800;display:grid;place-items:center;border:2px solid var(--forest)}
+.bellBtn{position:relative;min-height:44px;border:1px solid rgba(111,101,90,.35);border-radius:999px;background:transparent;color:#8a7f72;display:inline-flex;align-items:center;gap:6px;cursor:pointer;padding:8px 16px;font-size:14px;font-weight:600;letter-spacing:.08em}
+.bellBadge{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:var(--terracotta);color:#fff;font-size:12px;font-weight:800;display:grid;place-items:center;border:2px solid var(--paper)}
 .noticeSheet h2{margin-bottom:4px}
 .noticeSheet .sheetBody{display:flex;flex-direction:column;gap:8px}
 .noticeItem{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;min-height:56px;text-align:left;background:#fff;border:1px solid rgba(31,41,37,.08);border-radius:12px;padding:12px 14px;cursor:pointer;color:var(--ink)}
@@ -1486,5 +1450,12 @@ button.chip{cursor:pointer}
 .noticeItemBody .muted{font-size:13px}
 .noticeTime{flex:none;color:rgba(31,41,37,.45);font-size:13px;white-space:nowrap}
 .scanPrompt{display:inline-block;background:var(--mist);color:var(--forest);font-weight:700;border-radius:999px;padding:9px 16px;margin:10px 0 0;font-size:15px;line-height:1.4}
+.statusLine{display:flex;align-items:center;gap:8px;margin:10px 2px 14px;font-size:14px;line-height:1.5;color:#6f655a}
+.statusDot{flex:none;width:9px;height:9px;border-radius:50%}
+.dotOpen{background:#2e7d4f}.dotSoon{background:var(--terracotta)}.dotPaused{background:#d96f3d}.dotClosed{background:#b8b0a4}.dotLoading{background:#d8d2c6}
+.bottomBar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(94px + env(safe-area-inset-bottom));z-index:24;width:min(402px,calc(100vw - 28px));display:flex;align-items:center;gap:12px;background:#1c1917;color:#fff;border-radius:999px;padding:8px 8px 8px 22px;box-shadow:0 16px 36px rgba(28,25,23,.35)}
+.bottomBarStatus{flex:1 1 auto;min-width:0;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bottomBarBtn{flex:none;min-height:48px;border:0;border-radius:999px;background:#c96a3b;color:#fff;font-size:15px;font-weight:700;padding:12px 22px;cursor:pointer;white-space:nowrap}
+.bottomBarBtn:disabled{opacity:.45;cursor:not-allowed}
 @media (max-width:380px){.nav button{font-size:12px}.balance{font-size:60px}.grid2{gap:10px}.productName{font-size:16px}.productRow{gap:12px;padding:14px}.productPhoto{width:72px;height:72px}.slotGrid{grid-template-columns:repeat(3,1fr)}}
 `;
