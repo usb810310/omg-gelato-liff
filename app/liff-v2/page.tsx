@@ -15,7 +15,7 @@ import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getDatabase, onValue, ref } from 'firebase/database';
 import { findClosureAnnouncement, getShopStatus, specialDayFor, TOMORROW_FRESH_NOTE, type Announcement, type BusinessHours } from '@/lib/business-hours';
 import { MEMBER_REWARD_OPTIONS } from '@/lib/member-rewards';
-import { HALF_OFF_DUO, HALF_OFF_SOLO, OMG_LOGO, PRODUCT_DUO, PRODUCT_SHARE, PRODUCT_SOLO } from './product-images';
+import { HALF_OFF_DUO, HALF_OFF_SOLO, OMG_LOGO, PRODUCT_DUO, PRODUCT_SHARE, PRODUCT_SOLO, VOUCHER_FREE_DUO, VOUCHER_FREE_SOLO } from './product-images';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyDvzZKr2x3TGeOFZGisKKXjbYH00DLVhKg',
@@ -89,13 +89,13 @@ const STATUS_LABEL: Record<string, string> = {
 // 並存 sessionStorage，登入回來（redirectUri 不能帶參數，否則與 Callback URL
 // 不符被 LINE 擋）再還原到小卡指定的分頁，還原後清除避免之後開首頁又跳舊分頁。
 const ENTRY_KEY = 'omg-liff-v2-entry';
-// 兌換好禮／我的兌換券圖對應：半價券用店主 5 折照，兌換券用商品照（半價圖版疊入）。
+// 兌換好禮／我的兌換券圖對應：Adobe 統一背景券圖（2026-12-17），半價券與兌換一杯各有專屬圖。
 function rewardImage(typeOrTitle: string) {
   const t = typeOrTitle || '';
   const half = t.includes('half') || t.includes('半價');
   const duo = t.includes('duet') || t.includes('雙重奏');
   if (half) return duo ? HALF_OFF_DUO : HALF_OFF_SOLO;
-  return duo ? PRODUCT_DUO : PRODUCT_SOLO;
+  return duo ? VOUCHER_FREE_DUO : VOUCHER_FREE_SOLO;
 }
 // 已轉移卡片移除狀態：綁 LINE userId 存 localStorage，換帳號不會誤隱藏；只隱藏已轉移卡，未轉移入口不受影響。
 const legacyCardDismissedKey = (userId: string) => `omg-liff-v2-legacy-card-dismissed:${userId}`;
