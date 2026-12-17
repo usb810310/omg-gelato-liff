@@ -15,7 +15,7 @@ import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getDatabase, onValue, ref } from 'firebase/database';
 import { findClosureAnnouncement, getShopStatus, specialDayFor, TOMORROW_FRESH_NOTE, type Announcement, type BusinessHours } from '@/lib/business-hours';
 import { MEMBER_REWARD_OPTIONS } from '@/lib/member-rewards';
-import { HALF_OFF_DUO, HALF_OFF_SOLO, OMG_LOGO, PRODUCT_DUO, PRODUCT_SHARE, PRODUCT_SOLO, VOUCHER_FREE_DUO, VOUCHER_FREE_SOLO } from './product-images';
+import { HALF_OFF_DUO, HALF_OFF_SOLO, NAV_HOME_ICON, OMG_LOGO, PRODUCT_DUO, PRODUCT_SHARE, PRODUCT_SOLO, VOUCHER_FREE_DUO, VOUCHER_FREE_SOLO } from './product-images';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyDvzZKr2x3TGeOFZGisKKXjbYH00DLVhKg',
@@ -184,7 +184,8 @@ function pickupDayAvailable(hours: BusinessHours | null, day: PickupDay, at = ne
 
 function NavIcon({ tab, active }: { tab: Tab; active: boolean }) {
   const common = { width: 24, height: 24, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true };
-  if (tab === 'home') return <svg {...common}><path d="M3 11.5 12 4l9 7.5" /><path d="M5.5 10v9h13v-9" /><path d="M9.5 19v-5h5v5" /></svg>;
+  // 首頁圖示：店主 OMG 線條 logo（去背單色），選中白線、未選中灰線。
+  if (tab === 'home') return <img className={active ? 'navHomeIcon navHomeActive' : 'navHomeIcon'} src={NAV_HOME_ICON} alt="" aria-hidden />;
   if (tab === 'points') return active
     ? <span className="pIcon pActive"><span className="pRing">P</span></span>
     : <span className="pIcon">P</span>;
@@ -1401,6 +1402,8 @@ button.chip{cursor:pointer}
 .nav{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(12px + env(safe-area-inset-bottom));width:min(430px,calc(100vw - 28px));display:flex;background:rgba(255,255,255,.96);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid rgba(31,41,37,.1);border-radius:24px;padding:6px;box-shadow:var(--soft);z-index:25}
 .nav button{flex:1 1 0;min-width:0;min-height:56px;border:0;background:transparent;padding:7px 2px;border-radius:16px;font-size:13px;font-weight:600;color:rgba(31,41,37,.55);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer;transition:background .2s ease,color .2s ease}
 .nav button.active{background:var(--forest);color:#fff;font-weight:700}
+.navHomeIcon{height:26px;width:auto;display:block;opacity:.55}
+.navHomeActive{filter:invert(1);opacity:1}
 .navLabel{white-space:nowrap;line-height:1.1}
 .pIcon{width:25px;height:25px;flex:none;border:2px solid rgba(31,41,37,.45);border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:800;line-height:1;color:rgba(31,41,37,.55)}
 .pIcon.pActive{background:var(--terracotta);border-color:var(--terracotta);color:#fff}
