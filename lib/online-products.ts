@@ -1,6 +1,7 @@
 // 線上商品共用 schema（POS 邊同步實作）：RTDB pos/products 每商品擴充
 // onlineEnabled?:boolean、onlineLabel?:string（經典/人氣/超值/自訂/空）、
-// rewardPoints?:number、weightGrams?:number；既有 name/price/flavorMaxSelect/
+// rewardPoints?:number、weightGrams?:number、imageUrl?:string（POS 上傳照片，
+// 僅接受 https URL）；既有 name/price/flavorMaxSelect/
 // flavorLimit/allowDuplicate/active/sortOrder/desc（相容舊欄位 points/grams、
 // flavorMinSelect）。pos 節點 staff-only，前端不可直讀：一律經後端 API
 // （/api/products）與訂單後端（orders/create）共用本檔正規化，確保前後端
@@ -18,14 +19,15 @@ export type OnlineProduct = {
   flavorMaxSelect: number | null; // null = 不限（仍受今日口味數量限制）
   allowDuplicate: boolean;
   sortOrder: number;
+  imageUrl: string; // POS 上傳照片 https URL；'' = 無，前端退回去背圖/佔位
 };
 
 // fallback 現有三商品（店主定案）：獨享100/10點/100g經典、雙重120/12/140人氣、
 // 分享420/0/500超值。POS 尚未上架任何線上商品或讀取失敗時用這份，客人照常下單。
 export const FALLBACK_ONLINE_PRODUCTS: OnlineProduct[] = [
-  { id: 'fallback-solo', name: 'OMG獨享杯', price: 100, desc: '任選 1 種口味', label: '經典', rewardPoints: 10, weightGrams: 100, flavorMinSelect: 1, flavorMaxSelect: 1, allowDuplicate: false, sortOrder: 0 },
-  { id: 'fallback-duo', name: 'OMG雙重奏', price: 120, desc: '任選 2 種口味，可同口味', label: '人氣', rewardPoints: 12, weightGrams: 140, flavorMinSelect: 2, flavorMaxSelect: 2, allowDuplicate: true, sortOrder: 1 },
-  { id: 'fallback-share', name: 'OMG分享盒', price: 420, desc: '任選 3 種口味', label: '超值', rewardPoints: 0, weightGrams: 500, flavorMinSelect: 3, flavorMaxSelect: 3, allowDuplicate: false, sortOrder: 2 },
+  { id: 'fallback-solo', name: 'OMG獨享杯', price: 100, desc: '任選 1 種口味', label: '經典', rewardPoints: 10, weightGrams: 100, flavorMinSelect: 1, flavorMaxSelect: 1, allowDuplicate: false, sortOrder: 0, imageUrl: '' },
+  { id: 'fallback-duo', name: 'OMG雙重奏', price: 120, desc: '任選 2 種口味，可同口味', label: '人氣', rewardPoints: 12, weightGrams: 140, flavorMinSelect: 2, flavorMaxSelect: 2, allowDuplicate: true, sortOrder: 1, imageUrl: '' },
+  { id: 'fallback-share', name: 'OMG分享盒', price: 420, desc: '任選 3 種口味', label: '超值', rewardPoints: 0, weightGrams: 500, flavorMinSelect: 3, flavorMaxSelect: 3, allowDuplicate: false, sortOrder: 2, imageUrl: '' },
 ];
 
 function text(value: unknown, max = 200) {
@@ -38,6 +40,20 @@ function nonNegInt(value: unknown, max = 999999) {
 function posIntOrNull(value: unknown, max = 20) {
   const n = Number(value);
   return Number.isInteger(n) && n > 0 ? Math.min(n, max) : null;
+}
+// POS 上傳照片：只接受 https URL 字串，異常值（http/data:/javascript:/
+// 帶帳密/空白控制字元/過長）一律視為無圖，前端退回去背圖，不破版。
+function httpsImageUrl(value: unknown) {
+  if (typeof value !== 'string') return '';
+  const raw = value.trim();
+  if (!raw || raw.length > 2048 || /[\s\u0000-\u001f\u007f]/.test(raw)) return '';
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'https:' || !url.hostname || url.username || url.password) return '';
+    return raw;
+  } catch {
+    return '';
+  }
 }
 
 // 口味數量：flavorMinSelect 明確存在時為 min–max 區間；否則以
@@ -73,6 +89,7 @@ function normalizeOne(id: string, raw: unknown): OnlineProduct | null {
     flavorMaxSelect: range.max,
     allowDuplicate: row.allowDuplicate === true,
     sortOrder: Number.isFinite(Number(row.onlineSortOrder)) && row.onlineSortOrder != null && row.onlineSortOrder !== '' ? Number(row.onlineSortOrder) : (Number.isFinite(Number(row.sortOrder)) ? Number(row.sortOrder) : 9999),
+    imageUrl: httpsImageUrl(row.imageUrl),
   };
 }
 

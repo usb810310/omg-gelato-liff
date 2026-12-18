@@ -43,22 +43,44 @@ const AUTO_LOGIN_ORIGINS = new Set([
 // 線上商品：POS 上架（pos/products onlineEnabled && active）經後端
 // /api/products 讀取（pos 節點 staff-only，前端不直讀）；讀不到/空清單
 // fallback 現有三商品（獨享100/10點/100g經典、雙重120/12/140人氣、
-// 分享420/0/500超值）。去背圖以名稱對應，新商品無圖用預設版型不破版，
+// 分享420/0/500超值）。商品圖優先 POS 上傳照片（imageUrl，https），
+// 沒有或載入失敗退回名稱對應的 Adobe 去背圖，再沒有用 OMG 佔位不破版；
 // 標籤（onlineLabel）放卡片左上角，不燒在圖片上。
 type Product = {
   id: string; name: string; price: number; desc: string; note: string; label: string;
   grams: number; points: number; flavorMin: number; flavorMax: number | null; allowDuplicate: boolean;
+  imageUrl: string; // POS 上傳照片 https URL；'' = 無，退回去背圖/佔位
 };
 const FALLBACK_PRODUCTS: Product[] = [
-  { id: 'fallback-solo', name: 'OMG獨享杯', price: 100, grams: 100, flavorMin: 1, flavorMax: 1, points: 10, allowDuplicate: false, desc: '任選 1 種口味', note: '', label: '經典' },
-  { id: 'fallback-duo', name: 'OMG雙重奏', price: 120, grams: 140, flavorMin: 2, flavorMax: 2, points: 12, allowDuplicate: true, desc: '任選 2 種口味，可同口味', note: '', label: '人氣' },
-  { id: 'fallback-share', name: 'OMG分享盒', price: 420, grams: 500, flavorMin: 3, flavorMax: 3, points: 0, allowDuplicate: false, desc: '任選 3 種口味', note: '大容量分享最划算', label: '超值' },
+  { id: 'fallback-solo', name: 'OMG獨享杯', price: 100, grams: 100, flavorMin: 1, flavorMax: 1, points: 10, allowDuplicate: false, desc: '任選 1 種口味', note: '', label: '經典', imageUrl: '' },
+  { id: 'fallback-duo', name: 'OMG雙重奏', price: 120, grams: 140, flavorMin: 2, flavorMax: 2, points: 12, allowDuplicate: true, desc: '任選 2 種口味，可同口味', note: '', label: '人氣', imageUrl: '' },
+  { id: 'fallback-share', name: 'OMG分享盒', price: 420, grams: 500, flavorMin: 3, flavorMax: 3, points: 0, allowDuplicate: false, desc: '任選 3 種口味', note: '大容量分享最划算', label: '超值', imageUrl: '' },
 ];
 function productImage(name: string) {
   if (name.includes('獨享')) return PRODUCT_SOLO;
   if (name.includes('雙重')) return PRODUCT_DUO;
   if (name.includes('分享')) return PRODUCT_SHARE;
   return '';
+}
+// 後端已驗證 imageUrl 為 https，前端再擋一次異常值（舊快取/異常回應不破版）。
+function validHttpsImageUrl(value: unknown) {
+  if (typeof value !== 'string') return '';
+  const raw = value.trim();
+  if (!raw || raw.length > 2048 || /[\s\u0000-\u001f\u007f]/.test(raw)) return '';
+  try {
+    const url = new URL(raw);
+    return url.protocol === 'https:' && url.hostname && !url.username && !url.password ? raw : '';
+  } catch { return ''; }
+}
+// 商品圖三層退回：POS 上傳圖 -> Adobe 去背圖（名稱判斷）-> OMG 佔位；
+// 上傳圖載入失敗（onError）自動退下一層，尺寸/object-fit:contain 不變。
+function ProductPhoto({ product, imgClassName, placeholderClassName }: { product: Product; imgClassName: string; placeholderClassName: string }) {
+  const candidates = [validHttpsImageUrl(product.imageUrl), productImage(product.name)].filter((src, i, arr) => src && arr.indexOf(src) === i);
+  const [index, setIndex] = useState(0);
+  const src = candidates[index];
+  if (!src) return <span className={placeholderClassName} aria-hidden="true">OMG</span>;
+  /* eslint-disable-next-line @next/next/no-img-element */
+  return <img className={imgClassName} src={src} alt={product.name} onError={() => setIndex((i) => i + 1)} />;
 }
 function flavorNeedLabel(p: Product) {
   if (p.flavorMax === 0) return '免選口味';
@@ -377,6 +399,7 @@ export default function LiffV2() {
         flavorMin: Number(row.flavorMinSelect || 0),
         flavorMax: row.flavorMaxSelect === null || row.flavorMaxSelect === undefined ? null : Number(row.flavorMaxSelect),
         allowDuplicate: row.allowDuplicate === true,
+        imageUrl: validHttpsImageUrl(row.imageUrl),
       })).filter((p) => p.id && p.name && p.price > 0);
       if (next.length) setProducts(next);
     }).catch(() => { /* 維持 fallback */ });
@@ -1024,8 +1047,7 @@ export default function LiffV2() {
           {products.map((p) => (
             <button key={p.id} type="button" className="card productRow productCardBtn" disabled={submitting}
               aria-label={`${p.name}，點此選口味`} onClick={() => { setPicking(p); setPicked([]); }}>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              {p.label ? <span className="cardLabel">{p.label}</span> : null}<span className="productMedia">{productImage(p.name) ? <img className="productPhoto" src={productImage(p.name)} alt={p.name} /> : <span className="productPlaceholder" aria-hidden="true">OMG</span>}</span>
+              {p.label ? <span className="cardLabel">{p.label}</span> : null}<span className="productMedia"><ProductPhoto key={`${p.id}:${p.imageUrl}`} product={p} imgClassName="productPhoto" placeholderClassName="productPlaceholder" /></span>
               <span className="productBody">
                 <span className="productTop">
                   <strong className="productName">{p.name}</strong>
@@ -1381,7 +1403,7 @@ export default function LiffV2() {
         <div className="sheetWrap" onClick={() => setPicking(null)}>
           <div className="sheet" role="dialog" aria-modal="true" aria-label={`選擇${picking.name}口味`} onClick={(e) => e.stopPropagation()}>
             <div className="sheetHandle" aria-hidden="true" />
-            <div className="sheetTitleRow">{productImage(picking.name) ? /* eslint-disable-next-line @next/next/no-img-element */ <img className="sheetThumb" src={productImage(picking.name)} alt={picking.name} /> : <span className="sheetThumb productPlaceholder" aria-hidden="true">OMG</span>}<div className="sheetTitleText"><h2>{picking.name}</h2><p className="muted">{picking.grams > 0 ? <><strong className="grams">{picking.grams}g ±</strong>・</> : ''}{flavorNeedLabel(picking)}{picking.flavorMax !== 0 ? `（已選 ${picked.length}）` : ''}</p></div></div>
+            <div className="sheetTitleRow"><ProductPhoto key={`${picking.id}:${picking.imageUrl}`} product={picking} imgClassName="sheetThumb" placeholderClassName="sheetThumb productPlaceholder" /><div className="sheetTitleText"><h2>{picking.name}</h2><p className="muted">{picking.grams > 0 ? <><strong className="grams">{picking.grams}g ±</strong>・</> : ''}{flavorNeedLabel(picking)}{picking.flavorMax !== 0 ? `（已選 ${picked.length}）` : ''}</p></div></div>
             <div className="sheetBody">
               {picking.flavorMax === 0 ? (
                 <div className="sheetEmpty"><strong>{picking.desc || '免選口味'}</strong><p className="muted">按下方加入購物車。</p></div>
