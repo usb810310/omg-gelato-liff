@@ -26,26 +26,17 @@
     .top span{color:var(--subtle);font-size:11px;letter-spacing:.16em;white-space:nowrap}
     .hero-strip{position:relative;margin:0 -22px;aspect-ratio:16/6.5;overflow:hidden;border-bottom:1px solid var(--line);background:var(--soft)}
     .hero-strip img{width:100%;height:100%;object-fit:cover;object-position:right center;display:block}
-    .hero-strip figcaption{position:absolute;left:22px;bottom:10px;padding:3px 9px;background:rgba(246,243,237,.85);color:var(--ink);font-size:10px;letter-spacing:.22em;text-transform:uppercase}
-    .hero{position:relative;padding:26px 0 24px;border-bottom:1px solid var(--line);min-height:188px}
-    .pill{display:inline-flex;align-items:center;gap:8px;padding:6px 13px;border:1px solid var(--line-strong);border-radius:999px;background:transparent;font-size:13px;font-weight:600;letter-spacing:.06em}
+    .hero-strip figcaption{position:absolute;left:22px;bottom:12px;padding:5px 12px;background:rgba(246,243,237,.88);color:var(--ink);font-size:10.5px;letter-spacing:.24em;text-transform:uppercase;white-space:nowrap}
+    .panel{padding:30px 6px 28px;text-align:center;border-bottom:1px solid var(--line);min-height:318px;display:flex;flex-direction:column;align-items:center}
+    .pill{display:inline-flex;align-items:center;gap:8px;padding:7px 16px;border:1px solid var(--line-strong);border-radius:999px;background:rgba(255,255,255,.45);font-size:13px;font-weight:600;letter-spacing:.14em;min-height:34px}
+    .pill.soldout{color:var(--accent);border-color:rgba(166,90,72,.45);background:rgba(166,90,72,.07)}
+    .pill.open{color:var(--sage)}
     .dot{width:8px;height:8px;border-radius:50%;background:#b9b2a4;flex:none}
     .dot.open{background:var(--sage)}.dot.closed{background:var(--accent)}.dot.paused,.dot.wait{background:var(--amber)}
-    .en{margin:20px 0 0;font-family:var(--serif-en);font-style:italic;font-weight:500;font-size:25px;color:var(--accent)}
-    h1{margin:0;font-family:var(--serif);font-size:42px;font-weight:600;letter-spacing:.08em;line-height:1.2}
-    .date{margin:14px 0 0;color:var(--subtle);font-size:13px;letter-spacing:.18em;font-variant-numeric:tabular-nums}
-    .sec{display:flex;justify-content:space-between;align-items:baseline;margin:26px 0 12px}
-    .sec h2{margin:0;font-family:var(--serif);font-size:18px;font-weight:600;letter-spacing:.08em}
-    .sec span{color:var(--subtle);font-size:10px;letter-spacing:.22em}
-    .list{background:var(--elev);border:1px solid var(--line);border-radius:6px;overflow:hidden;display:flex;flex-direction:column;min-height:236px}
-    .row{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:17px 20px;min-height:60px}
-    .row+.row{border-top:1px solid var(--line)}
-    .row dt{color:var(--muted);font-size:14px;letter-spacing:.06em;flex:none}
-    .row dd{margin:0;font-size:16px;font-weight:600;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-    .row dd.terra{color:var(--accent)}.row dd.closed{color:var(--closed)}
-    .row dd small{display:block;font-size:12px;font-weight:500;color:var(--muted);margin-top:2px}
-    .note{padding:15px 20px;background:var(--soft);color:#4a433b;font-size:13.5px;line-height:1.7;min-height:56px;flex:1}
-    .note::before{content:"— ";color:var(--accent)}
+    .panel-label{margin:26px 0 0;color:var(--subtle);font-size:13px;letter-spacing:.34em;text-indent:.34em}
+    .big{margin:14px 0 0;font-family:var(--serif-en);font-weight:500;font-size:52px;line-height:1.28;letter-spacing:.06em;font-variant-numeric:tabular-nums;min-height:132px;display:flex;flex-direction:column;justify-content:center}
+    .big .zh{font-family:var(--serif);font-size:40px;letter-spacing:.1em}
+    .panel-desc{margin:16px 0 0;color:var(--muted);font-size:14.5px;line-height:1.75;max-width:340px;min-height:50px}
     .notice{margin-top:14px;padding:16px 18px;border:1px solid var(--line);border-radius:6px;background:var(--elev)}
     .notice .kicker{margin:0;color:var(--accent);font-size:10px;font-weight:600;letter-spacing:.22em}
     .notice h3{margin:7px 0 0;font-family:var(--serif);font-size:16px;font-weight:600}
@@ -57,27 +48,19 @@
     .cta{flex:1;display:flex;align-items:center;justify-content:center;min-height:50px;padding:0 14px;border:1px solid var(--ink);border-radius:4px;background:var(--ink);color:var(--bg);font-size:14px;font-weight:600;letter-spacing:.1em;text-decoration:none}
     .cta.secondary{flex:.72;background:transparent;color:var(--ink);border-color:var(--line-strong)}
     .cta.disabled{background:#d8d2c6;border-color:#d8d2c6;color:#7d7668;pointer-events:none}
-    @media (max-width:360px){h1{font-size:36px}.row dd{font-size:15px}}
+    @media (max-width:380px){.big{font-size:44px}.big .zh{font-size:34px}}
   </style>
 </head>
 <body>
   <main class="page">
     <header class="top"><b>OMG!<small>Store Notice</small></b><span>宜蘭羅東</span></header>
-    <figure class="hero-strip"><img src="data:image/webp;base64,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" alt="OMG! On My Gelato 洞石檯面上的冰淇淋球" /><figcaption>Notice · 營業公告</figcaption></figure>
-    <section class="hero">
-      <span class="pill"><span class="dot" id="statusDot"></span><span id="statusPill">載入中…</span></span>
-      <p class="en">Opening Notice</p>
-      <h1>營業公告</h1>
-      <p class="date" id="heroDate">—</p>
+    <figure class="hero-strip"><img src="data:image/webp;base64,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" alt="OMG! On My Gelato 洞石檯面上的冰淇淋球" /><figcaption id="heroTag">Notice · 營業公告</figcaption></figure>
+    <section class="panel" aria-live="polite">
+      <span class="pill" id="statusPillWrap"><span class="dot" id="statusDot"></span><span id="statusPill">載入中…</span></span>
+      <p class="panel-label" id="panelLabel">今日營業時段</p>
+      <div class="big" id="panelBig"><span>— : —</span></div>
+      <p class="panel-desc" id="panelDesc">正在確認今日營業狀態…</p>
     </section>
-
-    <div class="sec"><h2>今日營業資訊</h2><span>TODAY</span></div>
-    <dl class="list" aria-live="polite">
-      <div class="row"><dt>營業狀態</dt><dd class="terra" id="rowStatus">載入中…</dd></div>
-      <div class="row"><dt>今日時間</dt><dd id="rowToday">—</dd></div>
-      <div class="row" id="rowThirdWrap" hidden><dt id="rowThirdLabel">下次營業</dt><dd id="rowThird">—</dd></div>
-      <div class="note" id="rowNote">正在確認今日營業狀態…</div>
-    </dl>
 
     <section class="notice" id="closureNotice" hidden>
       <p class="kicker">店休公告</p><h3 id="closureTitle"></h3><p id="closureDetail"></p>
@@ -255,24 +238,29 @@
       if(disabled){cta.removeAttribute('href');cta.setAttribute('aria-disabled','true');}
       else{cta.href=state.ctaHref;cta.removeAttribute('aria-disabled');}
     }
-    function setRows(pill,dot,status,statusClass,today,thirdLabel,thirdHtml,note){
+    function setPanel(tag,pill,dot,pillClass,label,bigHtml,desc){
+      $('heroTag').textContent=tag;
       $('statusPill').textContent=pill;$('statusDot').className=`dot ${dot}`;
-      const s=$('rowStatus');s.textContent=status;s.className=statusClass||'terra';
-      $('rowToday').textContent=today;
-      $('rowThirdWrap').hidden=!thirdLabel;
-      if(thirdLabel){$('rowThirdLabel').textContent=thirdLabel;$('rowThird').innerHTML=thirdHtml;}
-      $('rowNote').textContent=note;
+      $('statusPillWrap').className=`pill ${pillClass||''}`;
+      $('panelLabel').textContent=label;
+      $('panelBig').innerHTML=bigHtml;
+      $('panelDesc').textContent=desc;
+    }
+    function bigHours(t){return `<span>${escapeHtml(t.replace(' – ',' — '))}</span>`;}
+    function bigNext(next){
+      if(!next) return '<span class="zh">尚未排定</span>';
+      const p=rules.taipeiParts(new Date(`${next.dateKey}T12:00:00+08:00`));
+      return `<span>${p.month} / ${p.day} <span class="zh">(${shortDayNames[p.dayKey]})</span></span><span>${escapeHtml(next.start)}</span>`;
     }
     function render(){
-      if(!rules){setRows('無法確認','closed','無法確認','closed','—',null,'—','營業資訊暫時無法載入，請稍後再查看。');$('errorText').hidden=false;$('errorText').textContent='狀態判讀模組載入失敗。';setCta({ctaText:'暫時無法確認',ctaDisabled:true});return;}
+      if(!rules){setPanel('Notice','無法確認','closed','','今日營業時段','<span>— : —</span>','營業資訊暫時無法載入，請稍後再查看。');$('errorText').hidden=false;$('errorText').textContent='狀態判讀模組載入失敗。';setCta({ctaText:'暫時無法確認',ctaDisabled:true});return;}
       const now=new Date(),todayKey=rules.getTaipeiDateKey(now),tomorrowKey=rules.getTaipeiDateKey(now,1);
       const p=rules.taipeiParts(now);
-      $('heroDate').textContent=`${p.year}.${String(p.month).padStart(2,'0')}.${String(p.day).padStart(2,'0')} ${dayEn[p.dayKey]}`;
       $('errorText').hidden=!(hoursFailed||announcementsFailed);
       $('errorText').textContent=hoursFailed?'營業時間同步中斷，暫時無法確認今日狀態。請稍後再查看。':announcementsFailed?'公告同步中斷，營業時間仍依排程顯示。':'';
       const settled=(hoursLoaded||hoursFailed)&&(announcementsLoaded||announcementsFailed);
-      if(!settled){setRows('載入中…','','載入中…','terra','—',null,'—','正在確認今日營業狀態…');setCta(computeShopState(null,now));return;}
-      if(hoursFailed||!currentHours){setRows('無法確認','closed','無法確認','closed','—',null,'—','目前無法確認最新營業設定，請稍後再查看。');setCta({ctaText:'暫時無法確認',ctaDisabled:true});return;}
+      if(!settled){setPanel('Notice · 營業公告','載入中…','','','今日營業時段','<span>— : —</span>','正在確認今日營業狀態…');setCta(computeShopState(null,now));return;}
+      if(hoursFailed||!currentHours){setPanel('Notice','無法確認','closed','','今日營業時段','<span>— : —</span>','目前無法確認最新營業設定，請稍後再查看。');setCta({ctaText:'暫時無法確認',ctaDisabled:true});return;}
 
       const live=announcements.filter((i)=>!isAnnouncementExpired(i,todayKey,now));
       const todayNotice=rules.findClosureAnnouncement(live,[todayKey],now);
@@ -286,21 +274,34 @@
       const todayTime=sched.open?`${sched.start} – ${sched.end}`:'店休';
       const detail=(state.detailLines||[]).join('，');
 
-      // 營業狀態只顯示正常營業中/已打烊，開店與打烊前半小時改即將開始營業/即將打烊（店主 2026-12-18）
+      // 每個狀態不同顯示（店主 2026-12-18 截圖）：營業中 OPEN、公休/店休 CLOSED 下次大字、售罄需公告有售罄字樣才顯示
       const nowMin=p.minutes,startMin=rules.toMinutes(sched.start||'13:00'),endMin=rules.toMinutes(sched.end||'20:00');
+      const soldOutText=`${detail} ${todayNotice?(todayNotice.title||'')+' '+(todayNotice.content||''):''}`;
+      const soldOut=/售罄|完售|售完|賣完/.test(soldOutText);
+      const soldOutPanel=()=>setPanel('Sold Out · Early Close','今日已售罄','closed','soldout','下次營業時刻',bigNext(next),'今日批次已提前完售，感謝羅東的朋友前來支持。');
       if(state.key==='open'){
         const soonClose=nowMin<endMin&&endMin-nowMin<=30;
-        const label=soonClose?'即將打烊':'正常營業中';
-        setRows(label,soonClose?'wait':'open',label,'terra',todayTime,null,'',soonClose?`今日營業到 ${sched.end}，想吃冰把握時間，線上預訂今日取餐也可以。`:'今日口味依現場冰櫃供應為準，歡迎內用或線上預訂今日取餐。');
+        setPanel('Open · Today',soonClose?'即將打烊':'正常營業中',soonClose?'wait':'open','open','今日營業時段',bigHours(todayTime),soonClose?`今日營業到 ${sched.end}，想吃冰把握時間，線上預訂今日取餐也可以。`:'現場冰櫃正常供應中，可內用或線上預訂自取。');
       }
       else if(state.key==='not-open-yet'){
         const soonOpen=startMin-nowMin<=30;
-        const label=soonOpen?'即將開始營業':'已打烊';
-        setRows(label,soonOpen?'wait':'closed',label,soonOpen?'terra':'closed',todayTime,null,'',`今日 ${sched.start} 開始營業，可先預訂今日取餐，${sched.start}後取餐。`);
+        setPanel(soonOpen?'Opening Soon':'Closed · Today',soonOpen?'即將開始營業':'已打烊',soonOpen?'wait':'closed','','今日營業時段',bigHours(todayTime),`今日 ${sched.start} 開始營業，可先預訂今日取餐，${sched.start}後取餐。`);
       }
-      else if(state.key==='paused') setRows('暫停接單中','paused','暫停接單中','terra',todayTime,null,'',detail||'目前暫停線上點餐，營業時間如上。');
-      else if(state.key==='special-closed'||state.key==='weekly-closed') setRows(state.title,'closed',state.title,'closed','店休','下次營業',nextHtml,detail&&detail!==nextHtml?detail:'冰淇淋當天現做、當天公布，營業日公布口味後才能訂購。');
-      else setRows('已打烊','closed','已打烊','closed',todayTime,'下次營業',nextHtml,'冰淇淋當天現做、當天公布，營業日公布口味後才能訂購。');
+      else if(state.key==='paused'){
+        if(soldOut) soldOutPanel();
+        else setPanel('Paused · 暫停接單','暫停接單中','paused','','今日營業時段',bigHours(todayTime),detail||'目前暫停線上接單，營業時間如上。');
+      }
+      else if(state.key==='weekly-closed'){
+        setPanel('Closed · Rest Day','今日公休','closed','','下次營業時刻',bigNext(next),'門市今日公休，暫停現場供應與線上接單。');
+      }
+      else if(state.key==='special-closed'){
+        if(soldOut) soldOutPanel();
+        else setPanel('Closed · Today','今日臨時店休','closed','','下次營業時刻',bigNext(next),detail||'門市今日臨時店休，暫停現場供應與線上接單。');
+      }
+      else {
+        if(soldOut) soldOutPanel();
+        else setPanel('Closed · Today',state.title==='今日提前打烊'?'今日提前打烊':'已打烊','closed','','下次營業時刻',bigNext(next),'冰淇淋當天現做、當天公布，營業日公布口味後才能訂購。');
+      }
       setCta(state);
 
       const closureNotices=all.filter((i)=>i.matchedDate!==todayKey);
