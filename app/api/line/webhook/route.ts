@@ -120,12 +120,16 @@ async function flavorsText() {
     }
     const lines = flavors.map((flavor) => `・${flavor.name}${flavor.soldOut ? '（售完）' : ''}`);
     // 店休/公休/暫停/打烊時不寫「就可以線上訂購」，改照狀態說明；
-    // 只訂今天，明日口味當天現做公布。
-    const ending = status.canOrder
+    // 預訂邏輯見 lib/business-hours.ts。
+    const ending = status.canOrderToday
       ? '想吃哪一味？點下方「點餐」就可以線上訂購今日取餐。'
-      : status.kind === 'after-close'
-        ? `${status.label}。${TOMORROW_FRESH_NOTE}。`
-        : `${status.label}，目前無法線上訂購。`;
+      : status.canOrderTomorrow
+        ? '今日已打烊，可點下方「點餐」預訂明日取餐。'
+        : status.kind === 'before-open'
+          ? `${status.label}。今日口味製作中，開店後開放訂購。`
+          : status.kind === 'after-close' || status.kind === 'special-closed' || status.kind === 'regular-closed'
+            ? `${status.label}。${TOMORROW_FRESH_NOTE}。`
+            : `${status.label}，目前無法線上訂購。`;
     return `今日口味：\n${lines.join('\n')}\n\n${ending}`;
   } catch (error) {
     console.error('[line-webhook] 讀取 todayFlavors 失敗', error);
@@ -143,6 +147,7 @@ async function flavorsText() {
 function businessHoursCtaLine(ctaLabel: string) {
   if (ctaLabel === '去點餐') return '點下方「點餐」開始點餐。';
   if (ctaLabel === '預訂今日取餐') return '點下方「點餐」預訂今日取餐。';
+  if (ctaLabel === '預訂明日取餐') return '點下方「點餐」預訂明日取餐。';
   return '';
 }
 

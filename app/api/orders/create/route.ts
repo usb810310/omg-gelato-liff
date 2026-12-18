@@ -73,6 +73,13 @@ export async function POST(request: Request) {
     } else if (requestedSource === 'LIFF') {
       return NextResponse.json({ success: false, error: 'LINE 登入已失效，請重新開啟點餐頁' }, { status: 401 });
     }
+    const paymentMethod = text(order.paymentMethod, 30) === 'LINE_PAY' ? 'LINE_PAY' : 'ONSITE_CASH';
+    if (paymentMethod === 'LINE_PAY') {
+      if (!member) return NextResponse.json({ success: false, error: 'LINE Pay 需登入 LINE 後使用，或改現場付款' }, { status: 401 });
+      if (process.env.LINEPAY_ONLINE_ENABLED !== 'true' || !process.env.LINEPAY_CHANNEL_ID || !process.env.LINEPAY_CHANNEL_SECRET) {
+        return NextResponse.json({ success: false, error: 'LINE Pay 暫停使用，請改現場付款' }, { status: 503 });
+      }
+    }
     const pickupDate = text(order.pickupDate, 10);
     const pickupTime = text(order.pickupTime, 20);
     const [businessHours, announcements, todayFlavors] = await Promise.all([
@@ -98,14 +105,14 @@ export async function POST(request: Request) {
     const idempotencyKey = text(body?.idempotencyKey, 80);
     const idemPath = /^[A-Za-z0-9-]{16,80}$/.test(idempotencyKey) ? `orderIdempotency/${idempotencyKey}` : '';
     if (idemPath) {
-      type Idem = { status: string; orderNo?: string; pickupNo?: string; orderId?: string | null };
+      type Idem = { status: string; orderNo?: string; pickupNo?: string; orderId?: string | null; paymentMethod?: string };
       const claim = await firebaseClaim<Idem>(idemPath, { status: 'processing' });
       if (!claim.committed) {
         // 已有同一鍵：等首單完成後回原訂單，不重複建單/推播
         for (let i = 0; i < 16; i += 1) {
           const existing = await firebaseGet<Idem | null>(idemPath).catch(() => null);
           if (existing?.status === 'completed' && existing.orderNo) {
-            return NextResponse.json({ success: true, duplicate: true, orderNo: existing.orderNo, pickupNo: existing.pickupNo || '', orderId: existing.orderId || null });
+            return NextResponse.json({ success: true, duplicate: true, orderNo: existing.orderNo, pickupNo: existing.pickupNo || '', orderId: existing.orderId || null, paymentMethod: existing.paymentMethod || paymentMethod });
           }
           if (!existing) break; // 首單失敗已釋放佔位，往下正常建單
           await new Promise((resolve) => setTimeout(resolve, 500));
@@ -115,7 +122,7 @@ export async function POST(request: Request) {
           return NextResponse.json({ success: false, error: '訂單正在送出，請稍候勿重新下單' }, { status: 409 });
         }
         if (again?.status === 'completed' && again.orderNo) {
-          return NextResponse.json({ success: true, duplicate: true, orderNo: again.orderNo, pickupNo: again.pickupNo || '', orderId: again.orderId || null });
+          return NextResponse.json({ success: true, duplicate: true, orderNo: again.orderNo, pickupNo: again.pickupNo || '', orderId: again.orderId || null, paymentMethod: again.paymentMethod || paymentMethod });
         }
         const reclaim = await firebaseClaim<Idem>(idemPath, { status: 'processing' });
         if (!reclaim.committed) {
@@ -132,17 +139,18 @@ export async function POST(request: Request) {
       pickupDate, pickupTime,
       userId: member?.userId || null, displayName: member?.displayName || null, pictureUrl: member?.pictureUrl || null,
       time: new Date().toISOString(), date: new Date().toISOString().slice(0, 10), items, subtotal: total, total,
-      // 店主決定移除 LINE Pay：舊版前端送來的付款方式一律改現場付款
-      payment: '現場付款', paymentStatus: 'unpaid',
-      paymentMethod: 'ONSITE_CASH',
-      paymentNote: '現場付款', remark: text(order.remark, 240), pickupRemark: text(order.pickupRemark, 240),
+      // 付款方式依客人結帳選擇寫入（後端驗證 LINE Pay 需會員＋已啟用）
+      payment: paymentMethod === 'LINE_PAY' ? '未付款' : '現場付款', paymentStatus: 'unpaid',
+      paymentMethod,
+      ...(paymentMethod === 'LINE_PAY' ? { paymentProvider: 'LINE_PAY' } : {}),
+      paymentNote: paymentMethod === 'LINE_PAY' ? 'LINE Pay' : '現場付款', remark: text(order.remark, 240), pickupRemark: text(order.pickupRemark, 240),
       customerNote: text(order.customerNote, 120), idempotencyKey: idemPath ? idempotencyKey : null, source: member ? 'LIFF' : 'WEB_GUEST', status: 'waiting_accept', voided: false,
       // 會員身分以後端驗證的 LINE 帳號為準，不信前端傳入的 memberNo/memberKey/phone。
       memberNo: null, memberKey: member ? `line_${member.userId}` : null, phone: null,
       memberType: member ? 'line' : 'guest', pointsAwardStatus: member ? 'pending' : 'disabled', createdAt: new Date().toISOString(),
     };
     result = await firebasePost<{ name?: string }>('orders', orderData);
-    if (idemPath) await firebasePut(idemPath, { status: 'completed', orderNo, pickupNo, orderId: result?.name || null, completedAt: new Date().toISOString() }).catch(() => null);
+    if (idemPath) await firebasePut(idemPath, { status: 'completed', orderNo, pickupNo, orderId: result?.name || null, paymentMethod, completedAt: new Date().toISOString() }).catch(() => null);
     } catch (createError) {
       if (idemPath) await firebaseDelete(idemPath).catch(() => null); // 建單失敗釋放冪等鍵，客人可重試
       throw createError;
@@ -154,11 +162,11 @@ export async function POST(request: Request) {
           orderNo, pickupNo, total, items,
           title: '成功送出訂單',
           subtitle: pickupTime ? `${pickupLabel(pickupDate, pickupTime)} 取餐` : undefined,
-          paymentHint: '到店現場付款，付款完成後集點',
+          paymentHint: paymentMethod === 'LINE_PAY' ? 'LINE Pay 付款完成後集點' : '到店現場付款，付款完成後集點',
         }));
       } catch (e) { console.error('LINE 小卡推播失敗', e); }
     }
-    return NextResponse.json({ success: true, orderNo, pickupNo, orderId: result?.name || null });
+    return NextResponse.json({ success: true, orderNo, pickupNo, orderId: result?.name || null, paymentMethod });
   } catch (error) {
     const message = error instanceof Error ? error.message : '建立訂單失敗';
     return NextResponse.json({ success: false, error: message }, { status: /Token|登入|會員/.test(message) ? 401 : 400 });

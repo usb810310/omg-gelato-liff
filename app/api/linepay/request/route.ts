@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { callLinePay, findOrderByNo, getLiffV2Url, getPublicSiteUrl, updateOrder } from '@/lib/linepay';
-import { earnOnlineOrderPointsByUserId } from '@/lib/member-points';
+import { earnOnlineOrderPointsByUserId, getLineMember } from '@/lib/member-points';
 import { getPaymentDisplayStatus, isOrderTerminal } from '@/lib/order-status';
 
 export const runtime = 'nodejs';
@@ -11,14 +11,18 @@ export async function POST(request: Request) {
   }
   try {
     const body = await request.json();
-    const { orderNo, userId } = body as { orderNo?: string | number; userId?: string };
-    if (!orderNo || !userId) {
-      return NextResponse.json({ success: false, error: '缺少 orderNo 或 userId' }, { status: 400 });
+    const { orderNo, accessToken } = body as { orderNo?: string | number; accessToken?: string };
+    if (!orderNo || !accessToken) {
+      return NextResponse.json({ success: false, error: '缺少 orderNo 或登入資訊' }, { status: 400 });
     }
+    // 身分改伺服器驗證：不信前端 userId，以 LINE access token 查本人。
+    const member = await getLineMember(accessToken).catch(() => null);
+    if (!member?.userId) return NextResponse.json({ success: false, error: 'LINE 登入已失效，請重新開啟點餐頁' }, { status: 401 });
+    const userId = member.userId;
 
     const order = await findOrderByNo(orderNo);
     if (!order) return NextResponse.json({ success: false, error: '找不到這筆訂單' }, { status: 404 });
-    if (order.userId && order.userId !== userId) {
+    if (!order.userId || order.userId !== userId) {
       return NextResponse.json({ success: false, error: '無權限操作這筆訂單' }, { status: 403 });
     }
     if (isOrderTerminal(order) || getPaymentDisplayStatus(order) === '已付款') {

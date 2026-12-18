@@ -3,8 +3,8 @@
 // OMG LIFF v2：五分頁導航（首頁/點數兌換/會員碼/服務/會員中心），接現有後端 API。
 // 視覺：店主上傳規範 token（ink #1f2925／forest #173f35／terracotta #d96f3d／paper #f6f5f0／mist #e8ebe5、soft shadow、Inter+Noto Sans TC、mobile-first、safe-area、分類水平導覽、Bottom Sheet、購物車固定底部 CTA、tap target ≥44px、focus ring terracotta）；功能與真資料不變。
 // 資料來源：RTDB todayFlavors/businessHours/announcements（公開讀）＋ /api/*（LINE token 驗證）。
-// 取餐時間：只訂今天（冰淇淋當天現做公布）、30 分鐘時段、立即取餐。
-// 付款：只現場付款（店主 2026-12-16 拍板）；推播只留下單完成小卡一則。
+// 取餐時間：店休隔天開店前不可預訂今日，連續營業可預訂明天（店主 2026-12-18）。
+// 付款：現場付款／LINE Pay 擇一；推播只留下單完成小卡一則。
 // 營業狀態文案照 2026-12-17 統一文案表（七狀態），在本檔把 lib 的 label 對照轉換，不改 lib。
 // 小卡深連結：?tab=service&orderNo=...（查看訂單）、?tab=qr（會員碼；舊 ?tab=payment 亦相容）。
 
@@ -149,7 +149,7 @@ function tabFromParam(value: string | null): Tab | null {
 }
 
 // ---- 取餐時段（與後端 validatePickupSlot 同規則）----
-// 只訂今天：冰淇淋當天現做、當天公布，今天口味不能訂明天（店主 2026-12-17）。
+// 預訂邏輯（店主 2026-12-18）：店休隔天開店前不可訂今日，連續營業可訂明天。
 // 30 分鐘為單位、時段由 businessHours（週排程+特殊日期+公告店休+shopMode）
 // 決定、已過時段不可選、營業中可選「立即取餐」。
 type PickupDay = 'today' | 'tomorrow';
@@ -173,7 +173,10 @@ function daySchedule(hours: BusinessHours | null, day: PickupDay, at = new Date(
   return { clock, schedule: special ? { ...weekly, ...special, isSpecial: true } : { ...weekly, isSpecial: false } };
 }
 function pickupSlots(hours: BusinessHours | null, day: PickupDay, at = new Date(), announcements?: Announcement[] | null): Array<{ slot: string; disabled: boolean }> {
-  if (!hours || day === 'tomorrow') return []; // 明日當天現做公布，不可預訂
+  if (!hours) return [];
+  const eligibility = getShopStatus(hours, at, announcements);
+  if (day === 'today' && !eligibility.canOrderToday) return [];
+  if (day === 'tomorrow' && !eligibility.canOrderTomorrow) return [];
   const mode = hours.shopMode || (hours.shopClosed ? 'off' : 'auto');
   if (mode === 'off') return [];
   if (mode === 'closed' && day === 'today') return [];
@@ -271,6 +274,8 @@ export default function LiffV2() {
   const [pickupDay, setPickupDay] = useState<PickupDay>('today');
   const [pickupSlot, setPickupSlot] = useState(''); // 'immediate' 或 'H:MM'（30 分鐘時段）
   const [customerNote, setCustomerNote] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<'ONSITE_CASH' | 'LINE_PAY'>('ONSITE_CASH');
+  const [linePayEnabled, setLinePayEnabled] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false); // 送出前確認視窗：選今日取餐時段，按確認才真的送出
   const [voucherQr, setVoucherQr] = useState<{ voucherId: string; dataUrl: string; expiresAt: number } | null>(null);
   const [voucherQrBusy, setVoucherQrBusy] = useState('');
@@ -337,6 +342,7 @@ export default function LiffV2() {
   }, []);
 
   const shop = useMemo(() => getShopStatus(hours, new Date(now), announcements), [hours, now, announcements]);
+  useEffect(() => { fetch('/api/linepay/status').then((r) => r.json()).then((r) => setLinePayEnabled(Boolean(r?.enabled))).catch(() => setLinePayEnabled(false)); }, []);
   const balance = Math.max(0, points?.balance ?? 0);
   const balanceLabel = points ? String(balance) : '—'; // 載入前不假裝 0 點
   // 總點數一直累積、不封頂不歸零；進度條以 100 點為一循環顯示目前段
@@ -344,25 +350,37 @@ export default function LiffV2() {
   const segmentPoints = balance % 100;
   const cartTotal = cart.reduce((s, i) => s + i.price * i.qty, 0);
   const cartPoints = cart.reduce((s, i) => s + i.points * i.qty, 0);
-  // 取餐時段：只訂今天，30 分鐘、營業時間連動、立即取餐
-  const slots = useMemo(() => pickupSlots(hours, 'today', new Date(now), announcements), [hours, now, announcements]);
-  const immediateAvailable = useMemo(() => canImmediatePickup(hours, new Date(now), announcements), [hours, now, announcements]);
-  const pickupDateKey = taipeiClock(0, new Date(now)).dateKey;
-  const pickupLabel = pickupSlot === 'immediate' ? '立即取餐' : pickupSlot ? `今天 ${pickupSlot}` : '';
+  // 取餐時段：今日/明日依預訂邏輯，30 分鐘、營業時間連動、立即取餐
+  const slotsToday = useMemo(() => pickupSlots(hours, 'today', new Date(now), announcements), [hours, now, announcements]);
+  const slotsTomorrow = useMemo(() => pickupSlots(hours, 'tomorrow', new Date(now), announcements), [hours, now, announcements]);
+  const slots = pickupDay === 'tomorrow' ? slotsTomorrow : slotsToday;
+  const immediateAvailable = pickupDay === 'today' && canImmediatePickup(hours, new Date(now), announcements);
+  const pickupDateKey = taipeiClock(pickupDay === 'tomorrow' ? 1 : 0, new Date(now)).dateKey;
+  const pickupLabel = pickupSlot === 'immediate' ? '立即取餐' : pickupSlot ? `${pickupDay === 'tomorrow' ? '明天' : '今天'} ${pickupSlot}` : '';
   const todayAvailable = pickupDayAvailable(hours, 'today', new Date(now), announcements);
+  const tomorrowAvailable = pickupDayAvailable(hours, 'tomorrow', new Date(now), announcements);
+  const selectedDayAvailable = pickupDay === 'tomorrow' ? tomorrowAvailable : todayAvailable;
   // 今天不能訂的原因（結帳視窗與送出鈕共用，文案對應真實狀態）
   const todayUnavailableReason = !hoursLoaded ? '確認營業時間中…'
     : shop.kind === 'special-closed' ? '今日臨時店休，無法線上訂購'
     : shop.kind === 'regular-closed' ? '今日公休，無法線上訂購'
     : shop.kind === 'paused' ? '目前暫停接單，無法線上訂購'
-    : shop.kind === 'after-close' ? '今日已打烊，無法線上訂購'
+    : shop.kind === 'before-open' && !shop.canOrderToday ? '今日口味製作中，開店後開放訂購'
+    : shop.kind === 'after-close' ? '今日已打烊，無法訂今日取餐'
     : '今日時段已滿或已過，無法線上訂購';
+  const tomorrowUnavailableReason = !hoursLoaded ? '確認營業時間中…'
+    : shop.kind === 'paused' ? '暫停接單中'
+    : !shop.todayIsBusinessDay ? '明天・當天公布'
+    : !shop.tomorrowIsBusinessDay ? '明天店休'
+    : shop.kind === 'before-open' && !shop.yesterdayWasBusinessDay ? '開店後開放預訂'
+    : '明天無可選時段';
   // 送出前緩衝：不再自動選第一個時段。購物車按「送出訂單」先跳確認視窗，
   // 客人自己選今日時段，按「確認送出」才真的下單，避免按了就出去。
   // 若已選時段因時間流逝失效，清掉讓客人重選。
   useEffect(() => {
-    if (pickupDay !== 'today') { setPickupDay('today'); setPickupSlot(''); return; }
     if (!hours || !cart.length) return;
+    if (pickupDay === 'today' && !todayAvailable && tomorrowAvailable) { setPickupDay('tomorrow'); setPickupSlot(''); return; }
+    if (pickupDay === 'tomorrow' && !tomorrowAvailable && todayAvailable) { setPickupDay('today'); setPickupSlot(''); return; }
     if (pickupSlot) {
       const valid = pickupSlot === 'immediate'
         ? immediateAvailable
@@ -370,7 +388,7 @@ export default function LiffV2() {
       if (!valid) setPickupSlot('');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hours, cart.length, pickupDay, slots, immediateAvailable, pickupSlot]);
+  }, [hours, cart.length, pickupDay, slots, immediateAvailable, pickupSlot, todayAvailable, tomorrowAvailable]);
 
   const showToast = (msg: string) => { setToast(msg); window.setTimeout(() => setToast(''), 3200); };
   const cancelAutoClose = () => { if (closeTimerRef.current) { window.clearInterval(closeTimerRef.current); closeTimerRef.current = null; } setCloseCountdown(0); };
@@ -630,12 +648,21 @@ export default function LiffV2() {
   };
   const removeCartItem = (idx: number) => setCart((c) => c.filter((_, j) => j !== idx));
 
+  const startLinePay = async (orderNo: string) => {
+    const r = await postJson('/api/linepay/request', { orderNo, accessToken: tokenRef.current });
+    if (r.alreadyConfirmed) return true;
+    const url = String(r.appPaymentUrl || r.paymentUrl || r.webPaymentUrl || '');
+    if (!url) throw new Error('LINE Pay 未回傳付款網址');
+    window.location.href = url; // 跳轉 LINE Pay 付款頁，confirm 後回服務頁
+    return false;
+  };
+
   const submitOrder = async () => {
     if (!cart.length || busy || submittingRef.current) return; // ref 同步擋連點，state 更新前也有效
     if (!pickupSlot) { showToast('請先選擇取餐時間'); return; }
     submittingRef.current = true; setSubmitting(true); setBusy(true);
     // 同一購物車內容重用同一冪等鍵：失敗重試/網路重送後端只建一單；內容變了才換新鍵
-    const signature = JSON.stringify({ cart, pickupDateKey, pickupSlot, note: customerNote.trim() });
+    const signature = JSON.stringify({ cart, pickupDateKey, pickupSlot, paymentMethod, note: customerNote.trim() });
     if (idempotencyRef.current.signature !== signature) {
       idempotencyRef.current = { signature, key: window.crypto.randomUUID() };
     }
@@ -648,9 +675,9 @@ export default function LiffV2() {
           userId: profile?.userId || null,
           pickupDate: pickupDateKey,
           pickupTime: pickupSlot,
-          payment: '現場付款',
-          paymentMethod: 'ONSITE_CASH',
-          paymentNote: '現場付款',
+          payment: paymentMethod === 'LINE_PAY' ? 'LINE Pay' : '現場付款',
+          paymentMethod,
+          paymentNote: paymentMethod === 'LINE_PAY' ? 'LINE Pay' : '現場付款',
           remark: `取餐時間：${pickupLabel}（${pickupDateKey.replaceAll('-', '/')} ${pickupSlot === 'immediate' ? '立即取餐' : pickupSlot}）`,
           pickupRemark: `取餐時間：${pickupLabel}（${pickupDateKey.replaceAll('-', '/')} ${pickupSlot === 'immediate' ? '立即取餐' : pickupSlot}）`,
           customerNote: customerNote.trim().slice(0, 120),
@@ -658,7 +685,19 @@ export default function LiffV2() {
         },
       });
       idempotencyRef.current = { signature: '', key: '' };
+      const createdOrderNo = String(r.orderNo || '');
       setCart([]); setCustomerNote(''); setCheckoutOpen(false); setPickupSlot('');
+      if (paymentMethod === 'LINE_PAY' && createdOrderNo) {
+        try {
+          const done = await startLinePay(createdOrderNo);
+          if (!done) return; // 已跳轉付款頁
+        } catch (payError) {
+          showToast('訂單已建立，LINE Pay 尚未完成，可到服務頁訂單卡再付款');
+          setTab('service');
+          void refreshMember();
+          return;
+        }
+      }
       showOrderSuccess(String(r.pickupNo || ''), pickupLabel, cartPoints);
       void refreshMember();
     } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '下單失敗，購物車還在，請再按一次送出')); }
@@ -767,6 +806,7 @@ export default function LiffV2() {
       setChatInput('');
       if (r.outcome === 'created') showToast('取消申請已送出，請等店家確認');
       else if (r.outcome === 'duplicate') showToast('已送出申請，正在等店家確認');
+      else if (r.outcome) showToast(r.outcome === 'paid' ? '已付款訂單請在訂單卡申請取消' : '目前無法申請取消，請查看訂單狀態');
       void refreshMember();
       window.setTimeout(() => chatBoxRef.current?.scrollTo({ top: chatBoxRef.current.scrollHeight, behavior: 'smooth' }), 50);
     } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '訊息送出失敗，請稍後再試')); }
@@ -928,7 +968,7 @@ export default function LiffV2() {
           <div className="chips flavorChips">{!flavorsLoaded ? <p className="muted">確認今日口味中…</p> : flavors.length ? flavors.map((f) => (
             <span key={f.id} className={`chip ${f.soldOut && shop.isOpen ? 'soldout' : ''}`}>{f.name}{f.soldOut && shop.isOpen ? '・售完' : ''}</span>
           )) : <p className="muted">今日口味尚未上架</p>}</div>
-          <div className="sectionRow" id="omg-order"><h2>線上點餐</h2><span className="sectionNote">現場付款</span></div>
+          <div className="sectionRow" id="omg-order"><h2>線上點餐</h2><span className="sectionNote">現場付款 / LINE Pay</span></div>
           <div className="productList">
           {PRODUCTS.map((p) => (
             <button key={p.name} type="button" className="card productRow productCardBtn" disabled={submitting}
@@ -969,12 +1009,12 @@ export default function LiffV2() {
               ))}
               <input className="input" style={{ marginTop: 12 }} value={customerNote} maxLength={120} disabled={submitting}
                 onChange={(e) => setCustomerNote(e.target.value)} placeholder="給店家的備註（選填）" />
-              <p className="row" style={{ marginTop: 12 }}><span className="muted">現場付款{cartPoints > 0 ? `・付款完成後回饋 ${cartPoints} 點` : ''}</span><strong className="amount">${cartTotal}</strong></p>
+              <p className="row" style={{ marginTop: 12 }}><span className="muted">付款完成後{cartPoints > 0 ? `回饋 ${cartPoints} 點` : '集點'}</span><strong className="amount">${cartTotal}</strong></p>
             </article>
           )}
           <div className="bottomBar" role="region" aria-label="訂購狀態">
-            <span className="bottomBarStatus">{cart.length > 0 ? `合計 $${cartTotal}・現場付款` : !hoursLoaded ? '確認營業時間中…' : shop.kind === 'special-closed' ? '門市店休中・暫停接單' : shop.kind === 'regular-closed' ? '今日公休・暫停接單' : shop.kind === 'paused' ? '暫停接單中' : shop.kind === 'open' ? '營業中・今日可訂購' : shop.kind === 'before-open' ? '尚未營業・可預訂今日取餐' : shop.kind === 'after-close' ? '今日已打烊' : shop.label}</span>
-            <button type="button" className="bottomBarBtn" disabled={busy || submitting || (cart.length === 0 && hoursLoaded && !todayAvailable)}
+            <span className="bottomBarStatus">{cart.length > 0 ? `合計 $${cartTotal}` : !hoursLoaded ? '確認營業時間中…' : shop.kind === 'special-closed' ? '門市店休中・明日口味當天公布' : shop.kind === 'regular-closed' ? '今日公休・明日口味當天公布' : shop.kind === 'paused' ? '暫停接單中' : shop.kind === 'open' ? (shop.canOrderTomorrow ? '營業中・可訂今日/明日' : '營業中・今日可訂購') : shop.kind === 'before-open' ? (shop.canOrderToday ? '尚未營業・可預訂今日取餐' : '今日口味製作中・開店後開放') : shop.kind === 'after-close' ? (shop.canOrderTomorrow ? '今日已打烊・可預訂明日' : '今日已打烊') : shop.label}</span>
+            <button type="button" className="bottomBarBtn" disabled={busy || submitting || (cart.length === 0 && hoursLoaded && !todayAvailable && !tomorrowAvailable)}
               onClick={() => cart.length > 0 ? setCheckoutOpen(true) : document.getElementById('omg-order')?.scrollIntoView({ behavior: 'smooth', block: 'start' })} aria-live="polite">
               {submitting ? '正在送出，請稍候' : cart.length > 0 ? `送出訂單・$${cartTotal}` : `點選口味（${cart.reduce((sum, i) => sum + i.qty, 0)}）`}
             </button>
@@ -1111,13 +1151,17 @@ export default function LiffV2() {
                   {i.flavorDisplay ? <p className="muted orderFlavor">（{i.flavorDisplay}）</p> : null}
                 </div>
               ))}
-              <p className="row orderFoot"><span>{paid ? '已付款' : '現場付款'}</span><strong className="orderTotal">${o.total}</strong></p>
+              <p className="row orderFoot"><span>{paid ? (o.paymentMethod === 'LINE_PAY' ? '已付款・LINE Pay' : '已付款') : o.paymentMethod === 'LINE_PAY' ? 'LINE Pay 未付款' : '現場付款'}</span><strong className="orderTotal">${o.total}</strong></p>
               {cancelReq && !cancelPending ? <p className="muted">取消申請：<strong>{CANCEL_REQUEST_LABEL[cancelReq.status] || cancelReq.status}</strong>{cancelReq.decisionNote ? `・${cancelReq.decisionNote}` : ''}</p> : null}
-              {!paid && o.paymentStatus !== 'processing' && o.payment !== '付款處理中'
+              {!paid && o.paymentStatus !== 'processing' && o.payment !== '付款處理中' && linePayEnabled && profile
+                && ['', 'waiting', 'waiting_accept', 'pending', 'accepted', 'preparing'].includes(String(o.status || '')) && (
+                <button className="btn" disabled={busy} onClick={() => { setBusy(true); startLinePay(String(o.orderNo || '')).then((done) => { if (done) void refreshMember(); }).catch(() => showToast('LINE Pay 尚未完成，請稍後再試')).finally(() => setBusy(false)); }}>用 LINE Pay 付款</button>
+              )}
+              {o.paymentStatus !== 'processing' && o.payment !== '付款處理中'
                 && ['', 'waiting', 'waiting_accept', 'pending', 'accepted', 'preparing'].includes(String(o.status || ''))
                 && !cancelRequests.some((r) => r.status === 'pending' && (String(r.orderNo) === String(o.orderNo) || (o.id && r.orderId === o.id))) && (
                 <>
-                  <p className="muted">店家確認同意後才會取消，結果顯示在這張訂單卡。</p>
+                  <p className="muted">店家確認同意後才會取消{paid ? '並退款' : ''}，結果顯示在這張訂單卡。</p>
                   <button className="btn danger" disabled={chatBusy || !profile} onClick={() => requestCancelOrder(o)}>申請取消這筆訂單</button>
                 </>)}
             </article>
@@ -1214,20 +1258,27 @@ export default function LiffV2() {
             <p className="muted">選好取餐日期與時間，按確認送出才會下單；還沒送出前都可以返回修改。</p>
             <div className="sheetBody">
               {cart.map((i, idx) => <p key={idx} className="row"><span>{i.name}（{i.flavors.join(' / ')}）×{i.qty}</span><strong className="amount">${i.price * i.qty}</strong></p>)}
-              <p className="row"><span className="muted">現場付款{cartPoints > 0 ? `・付款完成後回饋 ${cartPoints} 點` : ''}</span><strong className="amount">合計 ${cartTotal}</strong></p>
+              <p className="row"><span className="muted">付款完成後{cartPoints > 0 ? `回饋 ${cartPoints} 點` : '集點'}</span><strong className="amount">合計 ${cartTotal}</strong></p>
               {customerNote.trim() && <p className="muted">備註：{customerNote.trim()}</p>}
+              <h3 style={{ marginTop: 18 }}>付款方式</h3>
+              <div className="pickupTabs" role="radiogroup" aria-label="付款方式">
+                <button type="button" disabled={submitting} className={`pickupTab ${paymentMethod === 'ONSITE_CASH' ? 'sel' : ''}`} onClick={() => setPaymentMethod('ONSITE_CASH')}>現場付款</button>
+                <button type="button" disabled={submitting || !linePayEnabled || !profile} className={`pickupTab ${paymentMethod === 'LINE_PAY' ? 'sel' : ''}`} onClick={() => setPaymentMethod('LINE_PAY')}>LINE Pay{!linePayEnabled ? '・暫停使用' : !profile ? '・需登入' : ''}</button>
+              </div>
               <h3 style={{ marginTop: 18 }}>選擇取餐時間</h3>
               <div className="pickupTabs">
                 <button type="button" disabled={!todayAvailable || submitting}
-                  className={`pickupTab ${todayAvailable ? 'sel' : ''}`}
+                  className={`pickupTab ${pickupDay === 'today' && todayAvailable ? 'sel' : ''}`}
                   onClick={() => { setPickupDay('today'); setPickupSlot(''); }}>
-                  今天{todayAvailable ? '' : `・${shop.kind === 'special-closed' ? '今日店休' : shop.kind === 'regular-closed' ? '今日公休' : shop.kind === 'paused' ? '暫停接單' : shop.kind === 'after-close' ? '已打烊' : '無可選時段'}`}
+                  今天{todayAvailable ? '' : `・${shop.kind === 'special-closed' ? '今日店休' : shop.kind === 'regular-closed' ? '今日公休' : shop.kind === 'paused' ? '暫停接單' : shop.kind === 'before-open' ? '製作中' : shop.kind === 'after-close' ? '已打烊' : '無可選時段'}`}
                 </button>
-                <button type="button" disabled className="pickupTab" aria-disabled="true">
-                  明天・當天公布
+                <button type="button" disabled={!tomorrowAvailable || submitting}
+                  className={`pickupTab ${pickupDay === 'tomorrow' && tomorrowAvailable ? 'sel' : ''}`}
+                  onClick={() => { setPickupDay('tomorrow'); setPickupSlot(''); }}>
+                  {tomorrowAvailable ? '明天' : tomorrowUnavailableReason}
                 </button>
               </div>
-              <p className="muted">{TOMORROW_FRESH_NOTE}。</p>
+              <p className="muted">{tomorrowAvailable ? '連續營業，冰淇淋隔夜繼續賣，可預訂明天取餐。' : !shop.todayIsBusinessDay ? `${TOMORROW_FRESH_NOTE}，今天店休不能預訂明天。` : shop.kind === 'before-open' && !shop.canOrderToday ? '今日口味製作中，開店後開放訂購。' : `${TOMORROW_FRESH_NOTE}。`}</p>
               <div className="slotGrid">
                 {immediateAvailable && (
                   <button type="button" disabled={submitting} className={`slot immediate ${pickupSlot === 'immediate' ? 'sel' : ''}`}
@@ -1238,14 +1289,14 @@ export default function LiffV2() {
                     className={`slot ${pickupSlot === slot ? 'sel' : ''}`}
                     onClick={() => setPickupSlot(slot)}>{slot}</button>
                 ))}
-                {!slots.length && !immediateAvailable && <p className="muted slotEmpty">{todayUnavailableReason}</p>}
+                {!slots.length && !immediateAvailable && <p className="muted slotEmpty">{pickupDay === 'tomorrow' ? tomorrowUnavailableReason : todayUnavailableReason}</p>}
               </div>
-              {(pickupLabel || todayAvailable) && <p className="muted">{pickupLabel ? `已選：${pickupLabel}取餐` : '請點選上方時段，選好才能確認送出'}</p>}
+              {(pickupLabel || selectedDayAvailable) && <p className="muted">{pickupLabel ? `已選：${pickupLabel}取餐` : '請點選上方時段，選好才能確認送出'}</p>}
             </div>
             <div className="sheetFooter">
               <button className="btn primary big" disabled={busy || submitting || !pickupSlot} onClick={submitOrder} aria-live="polite">
                 {submitting ? <><span className="spinner small" aria-hidden="true" />正在送出，請稍候，勿重新下單</>
-                  : pickupSlot ? `確認送出・${pickupLabel}取餐・$${cartTotal}` : todayAvailable ? '請先選擇取餐時間' : todayUnavailableReason}</button>
+                  : pickupSlot ? `${paymentMethod === 'LINE_PAY' ? '確認送出並用 LINE Pay 付款' : '確認送出'}・${pickupLabel}取餐・$${cartTotal}` : selectedDayAvailable ? '請先選擇取餐時間' : pickupDay === 'tomorrow' ? tomorrowUnavailableReason : todayUnavailableReason}</button>
               <button className="btn big sheetCancel" disabled={submitting} onClick={() => setCheckoutOpen(false)}>返回修改</button>
             </div>
           </div>

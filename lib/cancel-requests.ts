@@ -283,7 +283,7 @@ export async function createCancelRequest(input: {
       if (active && getPaymentDisplayStatus(active) === '已付款') {
         return {
           outcome: 'paid', request: null, order: active,
-          replyText: `你最近一筆訂單（${pickupLabel(active)}）已經付款，無法在這裡取消。\n需要取消請聯絡店家協助退款處理。`,
+          replyText: `你最近一筆訂單（${pickupLabel(active)}）已經付款。\n請到 LIFF「服務」頁點該筆訂單卡申請取消，店家同意後會退款處理。`,
         };
       }
       if (active && getPaymentDisplayStatus(active) === '付款處理中') {
@@ -300,7 +300,7 @@ export async function createCancelRequest(input: {
       }
       return {
         outcome: 'not_found', request: null, order: null,
-        replyText: '找不到可以申請取消的訂單。\n只有尚未付款、還沒可取餐的訂單可以申請取消；如果剛下單，請稍等幾秒再試一次。',
+        replyText: '找不到可以申請取消的訂單。\n關鍵字只配對尚未付款、還沒可取餐的訂單；已付款請到 LIFF「服務」頁訂單卡申請。如果剛下單，請稍等幾秒再試一次。',
       };
     }
   }
@@ -313,19 +313,17 @@ export async function createCancelRequest(input: {
     };
   }
   const payment = getPaymentDisplayStatus(target);
-  if (payment === '已付款') {
-    return {
-      outcome: 'paid', request: null, order: target,
-      replyText: `這筆訂單（${pickupLabel(target)}）已經付款，無法在這裡取消。\n需要取消請聯絡店家協助退款處理。`,
-    };
-  }
+  // 已付款：關鍵字自動配對不處理（上面已擋），但 LIFF 指定訂單卡可申請，
+  // 店家在 POS 同意後走既有退款＋撤點流程，不直接取消。
+  const explicitPaidRequest = payment === '已付款' && Boolean(input.orderId || input.orderNo) && input.source !== 'line-keyword';
   if (payment === '付款處理中') {
     return {
       outcome: 'processing', request: null, order: target,
       replyText: `這筆訂單（${pickupLabel(target)}）付款處理中，暫時無法申請取消，請稍後再試或聯絡店家。`,
     };
   }
-  if (!isCancellableUnpaid(target)) {
+  const cancellableStatus = !isOrderTerminal(target) && CANCELLABLE_STATUSES.has(String(target.status || '').trim());
+  if (!isCancellableUnpaid(target) && !(explicitPaidRequest && cancellableStatus)) {
     return {
       outcome: 'accepted', request: null, order: target,
       replyText: `這筆訂單（${pickupLabel(target)}）已經可取餐或已完成，無法申請取消。\n需要協助請直接聯絡店家。`,
@@ -414,6 +412,6 @@ export async function createCancelRequest(input: {
     outcome: 'created',
     request,
     order: target,
-    replyText: `已收到你的取消申請（${pickupLabel(target)}），已通知店家，請等店家確認。\n店家確認前訂單還沒有取消；結果會顯示在 LIFF 訂單卡，在 LINE 傳「取消結果」也可以查詢。`,
+    replyText: `已收到你的取消申請（${pickupLabel(target)}），已通知店家，請等店家確認。\n店家確認前訂單還沒有取消${payment === '已付款' ? '，同意後會退款處理' : ''}；結果會顯示在 LIFF 訂單卡，在 LINE 傳「取消結果」也可以查詢。`,
   };
 }
