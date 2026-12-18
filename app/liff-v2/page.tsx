@@ -82,6 +82,28 @@ const STATUS_LABEL: Record<string, string> = {
   ready: '可取餐', completed: '已完成', cancelled: '已取消', rejected: '已拒單', voided: '已作廢',
 };
 
+// 服務頁訂單卡（店主 2026-12-18 指定配置）：狀態色、日期時間格式，缺欄位不顯示不編造。
+const STATUS_TONE: Record<string, string> = {
+  waiting_accept: 'wait', pending: 'wait', accepted: 'doing', preparing: 'doing',
+  ready: 'ready', completed: 'done', cancelled: 'off', rejected: 'off', voided: 'off',
+};
+function formatOrderDateTime(o: Order) {
+  const at = eventTime(o.createdAt) || eventTime(o.time) || eventTime(o.date);
+  if (!at) return '';
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(at));
+  const get = (t: string) => parts.find((x) => x.type === t)?.value || '';
+  return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')}`;
+}
+function pickupInfoLabel(o: Order) {
+  if (!o.pickupTime && !o.pickupDate) return '';
+  if (o.pickupTime === 'immediate') return '立即取餐';
+  const date = String(o.pickupDate || '').replaceAll('/', '-');
+  const today = taipeiClock(0).dateKey;
+  const tomorrow = taipeiClock(1).dateKey;
+  const day = date === today ? '今日' : date === tomorrow ? '明日' : '';
+  return [day, date, o.pickupTime, '取餐'].filter(Boolean).join(' ');
+}
+
 
 
 // ---- 深連結解析（小卡）----
@@ -1076,11 +1098,18 @@ export default function LiffV2() {
             const isHighlighted = highlightOrderNo && String(o.orderNo) === highlightOrderNo;
             const paid = o.paymentStatus === 'paid' || o.payment === '已付款';
             return (
-            <article key={String(o.id || o.orderNo)} id={`order-${o.orderNo}`} className={`card ${isHighlighted ? 'highlight' : ''}`}>
-              <p className="row"><strong>取餐號 {o.pickupNo || o.orderNo}</strong><span className="chip">{STATUS_LABEL[String(o.status || '')] || o.status}</span></p>
-              <p className="muted">訂單編號 {o.orderNo}{o.pickupTime ? `・${o.pickupTime === 'immediate' ? '立即取餐' : `${o.pickupDate || ''} ${o.pickupTime}`} 取餐` : ''}</p>
-              {(o.items || []).map((i, idx) => <p key={idx} className="muted">{i.name}（{i.flavorDisplay}）×{i.qty}</p>)}
-              <p className="row"><span className="muted">{paid ? '已付款' : '現場付款'}</span><strong>${o.total}</strong></p>
+            <article key={String(o.id || o.orderNo)} id={`order-${o.orderNo}`} className={`card orderCard ${isHighlighted ? 'highlight' : ''}`}>
+              <p className="row orderCardHead"><strong className="pickupNo">取餐號：{o.pickupNo || o.orderNo}</strong><span className={`statusPill ${STATUS_TONE[String(o.status || '')] || 'wait'}`}>「{STATUS_LABEL[String(o.status || '')] || o.status}」</span></p>
+              {o.orderNo ? <p className="muted orderMeta">訂單編號 {o.orderNo}</p> : null}
+              {formatOrderDateTime(o) ? <p className="muted orderMeta">下單時間 {formatOrderDateTime(o)}</p> : null}
+              {pickupInfoLabel(o) ? <p className="orderInfo">訂單資訊&nbsp;&nbsp;{pickupInfoLabel(o)}</p> : null}
+              {(o.items || []).map((i, idx) => (
+                <div key={idx} className="orderItem">
+                  <p className="row"><span>{i.name}</span><span>×{i.qty ?? 1}</span></p>
+                  {i.flavorDisplay ? <p className="muted orderFlavor">（{i.flavorDisplay}）</p> : null}
+                </div>
+              ))}
+              <p className="row orderFoot"><span>{paid ? '已付款' : '現場付款'}</span><strong className="orderTotal">${o.total}</strong></p>
               {(() => {
                 const req = cancelRequests.find((r) => String(r.orderNo) === String(o.orderNo) || (o.id && r.orderId === o.id));
                 return req ? <p className="muted">取消申請：<strong>{CANCEL_REQUEST_LABEL[req.status] || req.status}</strong>{req.decisionNote ? `・${req.decisionNote}` : ''}</p> : null;
@@ -1089,7 +1118,7 @@ export default function LiffV2() {
                 && ['', 'waiting', 'waiting_accept', 'pending', 'accepted', 'preparing'].includes(String(o.status || ''))
                 && !cancelRequests.some((r) => r.status === 'pending' && (String(r.orderNo) === String(o.orderNo) || (o.id && r.orderId === o.id))) && (
                 <>
-                  <p className="muted">未付款、還沒可取餐前可申請取消這筆訂單；店家確認同意後才會取消，結果顯示在這張訂單卡。</p>
+                  <p className="muted">店家確認同意後才會取消，結果顯示在這張訂單卡。</p>
                   <button className="btn danger" disabled={chatBusy || !profile} onClick={() => requestCancelOrder(o)}>申請取消這筆訂單</button>
                 </>)}
             </article>
@@ -1310,6 +1339,7 @@ html,body{background:#f6f5f0}
 .grid2 .card{margin:0}
 .row{display:flex;justify-content:space-between;align-items:center;gap:12px}
 .row>*{min-width:0}
+.orderCard{padding:18px}.orderCardHead{align-items:center}.pickupNo{font-size:24px;font-weight:900;letter-spacing:.02em;color:var(--ink)}.statusPill{flex:none;padding:5px 12px;border-radius:999px;font-size:14px;font-weight:800;line-height:1.4;background:var(--mist);color:var(--forest)}.statusPill.wait{background:#fdf0e2;color:#b85c2e}.statusPill.doing{background:#e8ebe5;color:#173f35}.statusPill.ready{background:#173f35;color:#fff}.statusPill.done{background:#e8ebe5;color:rgba(31,41,37,.6)}.statusPill.off{background:#fdecea;color:#b3261e}.orderMeta{margin:2px 0}.orderInfo{margin:12px 0 8px;font-weight:700;color:var(--ink)}.orderItem{margin:6px 0}.orderItem p{margin:0}.orderFlavor{margin-top:2px}.orderFoot{margin:14px 0 0;padding-top:12px;border-top:1px solid rgba(31,41,37,.08)}.orderTotal{font-size:24px;font-weight:900;color:var(--ink)}
 .muted{color:rgba(31,41,37,.55);font-size:14px;line-height:1.55}
 .product{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
 .productList{display:flex;flex-direction:column;gap:12px}
