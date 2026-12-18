@@ -3,6 +3,7 @@ import { getPaymentDisplayStatus, isOrderCancelled, isOrderTerminal } from '@/li
 import { callLinePay } from '@/lib/linepay';
 import { earnOnlineOrderPointsByUserId } from '@/lib/member-points';
 import { isLinePayEnvEnabled } from '@/lib/online-payment';
+import { sendPosPush } from '@/lib/pos-push';
 
 // 客人取消訂單申請（店主 2026-12-15 定案）：客人不能直接取消，可在
 // LIFF 指定訂單卡內申請，或在 LINE 傳「取消訂單」由系統自動找最近一筆
@@ -520,6 +521,17 @@ export async function createCancelRequest(input: {
     })),
   };
   await requestRef.set(request);
+
+  // 取消申請真的新建才推店主 POS 手機（免費 Web Push，不扣 LINE 額度）。
+  // 三條入口（LINE 關鍵字／LIFF 訂單卡／cancel-order-api）都經本函式，
+  // duplicate 在上面已 return，所以只推一次；sendPosPush 永不 throw，
+  // 推播失敗不影響申請建立與回覆客人。
+  await sendPosPush({
+    title: '取消申請',
+    body: `取餐號 ${request.pickupNo || request.orderNo} 申請取消，請到 POS 確認`,
+    url: '/?view=orders',
+    tag: `cancel-request-${requestId}`,
+  });
 
   return {
     outcome: 'created',
