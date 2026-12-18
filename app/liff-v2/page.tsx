@@ -297,7 +297,8 @@ export default function LiffV2() {
   const [customerNote, setCustomerNote] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'ONSITE_CASH' | 'LINE_PAY'>('ONSITE_CASH');
   const [linePayEnabled, setLinePayEnabled] = useState(false);
-  const [checkoutOpen, setCheckoutOpen] = useState(false); // 送出前確認視窗：選今日取餐時段，按確認才真的送出
+  const [checkoutOpen, setCheckoutOpen] = useState(false); // 結帳視窗：選取餐時段與付款方式
+  const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false); // 最後確認彈窗：按確認送出才真的下單
   const [voucherQr, setVoucherQr] = useState<{ voucherId: string; dataUrl: string; expiresAt: number } | null>(null);
   const [voucherQrBusy, setVoucherQrBusy] = useState('');
   const [qr, setQr] = useState<{ dataUrl: string; expiresAt: number; token: string } | null>(null);
@@ -726,7 +727,7 @@ export default function LiffV2() {
       });
       idempotencyRef.current = { signature: '', key: '' };
       const createdOrderNo = String(r.orderNo || '');
-      setCart([]); setCustomerNote(''); setCheckoutOpen(false); setPickupSlot('');
+      setCart([]); setCustomerNote(''); setConfirmSubmitOpen(false); setCheckoutOpen(false); setPickupSlot('');
       if (paymentMethod === 'LINE_PAY' && createdOrderNo) {
         try {
           const done = await startLinePay(createdOrderNo);
@@ -740,7 +741,7 @@ export default function LiffV2() {
       }
       showOrderSuccess(String(r.pickupNo || ''), pickupLabel, cartPoints);
       void refreshMember();
-    } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '下單失敗，購物車還在，請再按一次送出')); }
+    } catch (e) { setConfirmSubmitOpen(false); showToast(friendlyError(e instanceof Error ? e.message : '', '下單失敗，購物車還在，請再按一次送出')); }
     finally { submittingRef.current = false; setSubmitting(false); setBusy(false); }
   };
 
@@ -1334,10 +1335,31 @@ export default function LiffV2() {
               {(pickupLabel || selectedDayAvailable) && <p className="muted">{pickupLabel ? `已選：${pickupLabel}取餐` : '請點選上方時段，選好才能確認送出'}</p>}
             </div>
             <div className="sheetFooter">
-              <button className="btn primary big" disabled={busy || submitting || !pickupSlot} onClick={submitOrder} aria-live="polite">
+              <button className="btn primary big" disabled={busy || submitting || !pickupSlot} onClick={() => { if (!submittingRef.current) setConfirmSubmitOpen(true); }} aria-live="polite">
                 {submitting ? <><span className="spinner small" aria-hidden="true" />正在送出，請稍候，勿重新下單</>
                   : pickupSlot ? `${paymentMethod === 'LINE_PAY' ? '確認送出並用 LINE Pay 付款' : '確認送出'}・${pickupLabel}取餐・$${cartTotal}` : selectedDayAvailable ? '請先選擇取餐時間' : pickupDay === 'tomorrow' ? tomorrowUnavailableReason : todayUnavailableReason}</button>
               <button className="btn big sheetCancel" disabled={submitting} onClick={() => setCheckoutOpen(false)}>返回修改</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmSubmitOpen && cart.length > 0 && (
+        <div className="confirmWrap" onClick={() => { if (!submitting) setConfirmSubmitOpen(false); }}>
+          <div className="confirmCard" role="dialog" aria-modal="true" aria-label="確認送出訂單" onClick={(e) => e.stopPropagation()}>
+            <h2>確認送出訂單？</h2>
+            <p className="muted">按下後訂單即送出</p>
+            <div className="confirmSummary">
+              <p className="row"><span className="muted">取餐時間</span><strong>{pickupDay === 'tomorrow' ? '明天' : '今天'} {pickupDateKey.replaceAll('-', '/')} {pickupSlot === 'immediate' ? '立即取餐' : pickupSlot}</strong></p>
+              {cart.map((i, idx) => <p key={idx} className="row"><span>{i.name}{i.flavors.length ? `（${i.flavors.join(' / ')}）` : ''}×{i.qty}</span><strong className="amount">${i.price * i.qty}</strong></p>)}
+              <p className="row"><span className="muted">付款方式</span><strong>{paymentMethod === 'LINE_PAY' ? 'LINE Pay' : '現場付款'}</strong></p>
+              <p className="row confirmTotal"><span>合計</span><strong className="amount">${cartTotal}</strong></p>
+            </div>
+            <div className="confirmActions">
+              <button type="button" className="btn confirmCancel" disabled={submitting} onClick={() => setConfirmSubmitOpen(false)}>取消</button>
+              <button type="button" className="btn primary" disabled={busy || submitting} onClick={() => { if (!submittingRef.current) void submitOrder(); }} aria-live="polite">
+                {submitting ? <><span className="spinner small" aria-hidden="true" />正在送出…</> : paymentMethod === 'LINE_PAY' ? '確認送出，前往付款' : '確認送出'}
+              </button>
             </div>
           </div>
         </div>
@@ -1488,6 +1510,7 @@ button.chip{cursor:pointer}
 .confirmCard{background:#fff;border-radius:24px;padding:24px;text-align:left;max-width:340px;width:100%;box-shadow:var(--soft)}
 .confirmCard h2{margin:0 0 10px}
 .confirmCard p{margin:0}
+.confirmSummary{margin-top:16px;display:grid;gap:8px}.confirmSummary .row{margin:0}.confirmTotal{border-top:1px solid var(--mist);padding-top:10px;font-weight:800}
 .confirmActions{display:flex;gap:10px;margin-top:20px}
 .confirmActions .btn{flex:1;min-height:48px;padding:13px 12px;font-size:16px}
 .confirmCancel{background:var(--mist);color:var(--forest)}
