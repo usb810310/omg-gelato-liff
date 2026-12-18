@@ -56,6 +56,7 @@ export async function POST(request: Request) {
       code: code || `http_${status}`,
       status,
       message: sanitizeRefundErrorMessage(message),
+      at: new Date().toISOString(),
     });
     return NextResponse.json(
       { success: false, refunded: false, error: message, errorCode: code || null },
