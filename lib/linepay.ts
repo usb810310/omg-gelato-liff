@@ -433,4 +433,129 @@ export async function rejectOrderByStaff(orderNo: string, orderId: string | unde
   }
 }
 
+/**
+ * POS 同意客人取消申請（已付款自動退款，2026-12-18）。
+ * 順序：先 LINE Pay 退款成功，才取消訂單＋回收點數＋申請核准；
+ * 退款失敗/處理中一律不取消、申請維持 pending，回真實錯誤供 POS 顯示，
+ * 店員修正後可再按同意（completeLinePayRefund 冪等、1165 已退款視為成功）。
+ * 未付款單也走同一函式（不退款、直接取消扣點），POS 只需一個入口。
+ */
+const STAFF_CANCELLABLE_STATUSES = new Set(['', 'waiting', 'pending', 'waiting_accept', 'accepted', 'preparing', '等待接單', '等待店家接單', '已接單', '製作中']);
+
+async function refundThenCancelOrder(order: FirebaseOrder, operator: string, reason: string) {
+  const status = String(order.status || '').trim();
+  if (status === 'ready' || status === '可取餐') {
+    throw new OrderCancellationError('這筆訂單已可取餐，不能同意取消申請；取消申請先保留，請按「拒絕申請」回覆客人', 409);
+  }
+  if (!STAFF_CANCELLABLE_STATUSES.has(status)) {
+    throw new OrderCancellationError('這筆訂單目前的狀態不能取消，請重新整理後再操作；取消申請先保留', 409);
+  }
+  const paymentStatus = getPaymentDisplayStatus(order);
+  if (paymentStatus === '付款處理中') {
+    throw new OrderCancellationError('此訂單付款處理中，付款結果確定後再同意取消；取消申請先保留', 409);
+  }
+  const isPaid = paymentStatus === '已付款';
+  let refunded = isOrderRefunded(order);
+  if (isPaid && !refunded) {
+    try {
+      const refundResult = await completeLinePayRefund(order);
+      if (refundResult.pending) {
+        throw new OrderCancellationError('LINE Pay 退款處理中，訂單尚未取消；取消申請先保留，請稍後再按同意確認結果', 409);
+      }
+      refunded = refundResult.refunded;
+    } catch (error) {
+      if (error instanceof OrderCancellationError) throw error;
+      const message = error instanceof Error ? error.message : 'LINE Pay 自動退款失敗';
+      await updateOrder(order, {
+        paymentStatus: 'refund_failed', refundStatus: 'failed',
+        refundError: message, refundFailedAt: new Date().toISOString(), refundAttemptStartedAt: null,
+      }).catch(() => undefined);
+      throw new OrderCancellationError(`LINE Pay 自動退款失敗，訂單尚未取消，取消申請先保留：${message}`, 502);
+    }
+  }
+  // 退款成功（或未付款）才取消；transaction 重驗狀態，避免退款期間訂單被完成。
+  const now = new Date().toISOString();
+  let stateChanged = false;
+  const transition = await adminDatabaseRef(`orders/${order.key}`).transaction((current) => {
+    stateChanged = false;
+    if (!current) return;
+    const latest = current as FirebaseOrder;
+    const latestStatus = String(latest.status || '').trim();
+    if (latestStatus === 'cancelled' || latestStatus === '已取消') return latest;
+    if (!STAFF_CANCELLABLE_STATUSES.has(latestStatus)) { stateChanged = true; return; }
+    return {
+      ...latest, status: 'cancelled', voided: true,
+      cancelledAt: now, cancelledBy: 'store', cancelReason: reason,
+      cancelledByOperator: operator || 'POS', updatedAt: Date.now(),
+      ...(refunded ? { payment: '已退款', paymentStatus: 'refunded', refundStatus: 'refunded', refunded: true } : { paymentStatus: 'cancelled' }),
+      pointsReversalStatus: 'pending', pointsReversalError: null,
+    };
+  });
+  if (!transition.committed) {
+    throw new OrderCancellationError(stateChanged
+      ? '退款已完成，但訂單狀態已變更，請重新整理確認後再處理取消申請'
+      : '訂單狀態更新失敗，取消申請先保留，請稍後再試', 409);
+  }
+  let pointsReversalPending = false;
+  try { await reverseOrderPoints(String(order.orderNo ?? ''), order.key); }
+  catch (error) { pointsReversalPending = true; console.error('同意取消後點數回收失敗:', error); }
+  return { refunded, pointsReversalPending };
+}
+
+export async function approveCancelRequestByStaff(requestId: string, operator: string) {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(requestId)) throw new OrderCancellationError('取消申請資料不完整，請重新整理後再操作', 400);
+  const requestRef = adminDatabaseRef(`pos/cancelRequests/${requestId}`);
+  const request = (await requestRef.get()).val() as Record<string, unknown> | null;
+  if (!request || typeof request !== 'object') throw new OrderCancellationError('找不到這筆取消申請，可能已被處理或清除', 404);
+  const requestStatus = String(request.status || 'pending').trim().toLowerCase();
+  if (!['', 'pending', 'waiting', 'requested'].includes(requestStatus)) {
+    throw new OrderCancellationError('這筆取消申請已被處理，不能重複操作', 409);
+  }
+  const orderId = [request.orderId, request.order_id, request.orderKey].find((v) => typeof v === 'string' && v.trim()) as string | undefined;
+  const orderNo = request.orderNo != null ? String(request.orderNo) : '';
+  let order: FirebaseOrder | null = null;
+  if (orderId && /^[A-Za-z0-9_-]{1,128}$/.test(orderId)) {
+    const value = (await adminDatabaseRef(`orders/${orderId}`).get()).val() as Omit<FirebaseOrder, 'key'> | null;
+    if (value) order = { ...value, key: orderId } as FirebaseOrder;
+  }
+  if (!order && orderNo) order = await findOrderByNo(orderNo);
+  if (!order) throw new OrderCancellationError('申請的訂單已不存在，無法同意取消；請按「拒絕申請」回覆客人', 404);
+
+  const alreadyCancelled = ['cancelled', '已取消'].includes(String(order.status || '').trim());
+  const result = alreadyCancelled
+    ? { refunded: isOrderRefunded(order), pointsReversalPending: false }
+    : await refundThenCancelOrder(order, operator, '客人申請取消，門市同意');
+  const now = Date.now();
+  await requestRef.update({
+    status: 'approved', handledAt: now, handledBy: operator || 'POS',
+    decidedAt: now, decidedBy: operator || 'POS',
+    refunded: result.refunded, refundError: null,
+  });
+  await adminDatabaseRef(`pos/cancelRequestClaims/${order.key}`).update({
+    status: 'approved', updatedAt: now,
+  }).catch(() => undefined);
+  return {
+    decision: 'approved' as const, requestId, orderId: order.key,
+    orderCancelled: true, refunded: result.refunded,
+    pointsReversalPending: result.pointsReversalPending, alreadyProcessed: alreadyCancelled,
+  };
+}
+
+/** POS 直接取消已付款訂單：同樣先自動退款成功才取消＋回收點數。 */
+export async function cancelOrderByStaff(orderNo: string, orderId: string | undefined, operator: string, reason = '門市取消') {
+  let order: FirebaseOrder | null = null;
+  if (orderId && /^[A-Za-z0-9_-]{1,128}$/.test(orderId)) {
+    const value = (await adminDatabaseRef(`orders/${orderId}`).get()).val() as Omit<FirebaseOrder, 'key'> | null;
+    if (value && String(value.orderNo) === String(orderNo)) order = { ...value, key: orderId } as FirebaseOrder;
+  }
+  if (!order) order = await findOrderByNo(orderNo);
+  if (!order) throw new OrderCancellationError('這筆訂單已不存在或已處理', 404);
+  if (['cancelled', '已取消'].includes(String(order.status || '').trim())) {
+    return { refunded: isOrderRefunded(order), alreadyProcessed: true, pointsReversalPending: false };
+  }
+  const result = await refundThenCancelOrder(order, operator, reason);
+  return { refunded: result.refunded, alreadyProcessed: false, pointsReversalPending: result.pointsReversalPending };
+}
+
+
 export type { FirebaseOrder };
