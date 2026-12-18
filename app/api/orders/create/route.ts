@@ -129,7 +129,7 @@ export async function POST(request: Request) {
       userId: member?.userId || null, displayName: member?.displayName || null, pictureUrl: member?.pictureUrl || null,
       time: new Date().toISOString(), date: new Date().toISOString().slice(0, 10), items, subtotal: total, total, rewardPoints,
       // 付款方式依客人結帳選擇寫入（後端驗證 LINE Pay 需會員＋已啟用）
-      payment: paymentMethod === 'LINE_PAY' ? '未付款' : '現場付款', paymentStatus: 'unpaid',
+      payment: paymentMethod === 'LINE_PAY' ? 'LINE Pay' : '現場付款', paymentStatus: 'unpaid',
       paymentMethod,
       ...(paymentMethod === 'LINE_PAY' ? { paymentProvider: 'LINE_PAY' } : {}),
       paymentNote: paymentMethod === 'LINE_PAY' ? 'LINE Pay' : '現場付款', remark: text(order.remark, 240), pickupRemark: text(order.pickupRemark, 240),
