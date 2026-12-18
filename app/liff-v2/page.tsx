@@ -383,6 +383,8 @@ export default function LiffV2() {
     return () => { stopped = true; };
   }, []);
   useEffect(() => { fetch('/api/linepay/status').then((r) => r.json()).then((r) => setLinePayEnabled(Boolean(r?.enabled))).catch(() => setLinePayEnabled(false)); }, []);
+  // 線上金流關閉（POS 開關）時結帳只剩現場付款：已選 LINE Pay 也切回現場。
+  useEffect(() => { if (!linePayEnabled && paymentMethod === 'LINE_PAY') setPaymentMethod('ONSITE_CASH'); }, [linePayEnabled, paymentMethod]);
   const balance = Math.max(0, points?.balance ?? 0);
   const balanceLabel = points ? String(balance) : '—'; // 載入前不假裝 0 點
   // 總點數一直累積、不封頂不歸零；進度條以 100 點為一循環顯示目前段
@@ -855,7 +857,7 @@ export default function LiffV2() {
       setChatInput('');
       if (r.outcome === 'created') showToast('取消申請已送出，請等店家確認');
       else if (r.outcome === 'duplicate') showToast('已送出申請，正在等店家確認');
-      else if (r.outcome) showToast(r.outcome === 'paid' ? '已付款訂單請在訂單卡申請取消' : '目前無法申請取消，請查看訂單狀態');
+      else if (r.outcome) showToast(r.outcome === 'paid' ? '已付款訂單請在訂單卡申請取消' : r.outcome === 'processing' ? '付款結果還沒確定，尚未建立取消申請' : '目前無法申請取消，請查看訂單狀態');
       void refreshMember();
       window.setTimeout(() => chatBoxRef.current?.scrollTo({ top: chatBoxRef.current.scrollHeight, behavior: 'smooth' }), 50);
     } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '訊息送出失敗，請稍後再試')); }
@@ -1017,7 +1019,7 @@ export default function LiffV2() {
           <div className="chips flavorChips">{!flavorsLoaded ? <p className="muted">確認今日口味中…</p> : flavors.length ? flavors.map((f) => (
             <span key={f.id} className={`chip ${f.soldOut && shop.isOpen ? 'soldout' : ''}`}>{f.name}{f.soldOut && shop.isOpen ? '・售完' : ''}</span>
           )) : <p className="muted">今日口味尚未上架</p>}</div>
-          <div className="sectionRow" id="omg-order"><h2>線上點餐</h2><span className="sectionNote">現場付款 / LINE Pay</span></div>
+          <div className="sectionRow" id="omg-order"><h2>線上點餐</h2><span className="sectionNote">{linePayEnabled ? '現場付款 / LINE Pay' : '現場付款'}</span></div>
           <div className="productList">
           {products.map((p) => (
             <button key={p.id} type="button" className="card productRow productCardBtn" disabled={submitting}
@@ -1200,7 +1202,9 @@ export default function LiffV2() {
                   {i.flavorDisplay ? <p className="muted orderFlavor">（{i.flavorDisplay}）</p> : null}
                 </div>
               ))}
-              <p className="row orderFoot"><span>{paid ? (o.paymentMethod === 'LINE_PAY' ? '已付款・LINE Pay' : '已付款') : o.paymentMethod === 'LINE_PAY' ? 'LINE Pay 未付款' : '現場付款'}</span><strong className="orderTotal">${o.total}</strong></p>
+              <p className="row orderFoot"><span>{paid ? (o.paymentMethod === 'LINE_PAY' ? '已付款・LINE Pay' : '已付款') : (o.paymentStatus === 'processing' || o.payment === '付款處理中') ? 'LINE Pay 付款處理中' : o.paymentMethod === 'LINE_PAY' ? 'LINE Pay 未付款' : '現場付款'}</span><strong className="orderTotal">${o.total}</strong></p>
+              {!paid && (o.paymentStatus === 'processing' || o.payment === '付款處理中') && !cancelPending ? <p className="muted">付款結果還沒確定，暫時無法申請取消，也請不要重複付款。狀態確定後：已付款可在這張訂單卡申請取消（同意後退款），未付款／付款失敗也可在此申請；若等了一段時間都沒變，請直接聯絡店家查詢。</p> : null}
+              {!paid && o.paymentStatus !== 'processing' && o.payment !== '付款處理中' && o.paymentMethod === 'LINE_PAY' && !linePayEnabled ? <p className="muted">線上金流目前關閉，這筆訂單請到店現場付款。</p> : null}
               {cancelPending ? <p className="muted">取消申請已送出，等待店家核准；核准前訂單還沒有取消，結果會顯示在這張訂單卡。</p> : cancelReq ? <p className="muted">取消申請：<strong>{CANCEL_REQUEST_LABEL[cancelReq.status] || cancelReq.status}</strong>{cancelReq.decisionNote ? `・${cancelReq.decisionNote}` : ''}</p> : null}
               {!paid && o.paymentStatus !== 'processing' && o.payment !== '付款處理中' && linePayEnabled && profile
                 && ['', 'waiting', 'waiting_accept', 'pending', 'accepted', 'preparing'].includes(String(o.status || '')) && (
@@ -1313,7 +1317,7 @@ export default function LiffV2() {
               <h3 style={{ marginTop: 18 }}>付款方式</h3>
               <div className="pickupTabs" role="radiogroup" aria-label="付款方式">
                 <button type="button" disabled={submitting} className={`pickupTab ${paymentMethod === 'ONSITE_CASH' ? 'sel' : ''}`} onClick={() => setPaymentMethod('ONSITE_CASH')}>現場付款</button>
-                <button type="button" disabled={submitting || !linePayEnabled || !profile} className={`pickupTab ${paymentMethod === 'LINE_PAY' ? 'sel' : ''}`} onClick={() => setPaymentMethod('LINE_PAY')}>LINE Pay{!linePayEnabled ? '・暫停使用' : !profile ? '・需登入' : ''}</button>
+                {linePayEnabled && <button type="button" disabled={submitting || !profile} className={`pickupTab ${paymentMethod === 'LINE_PAY' ? 'sel' : ''}`} onClick={() => setPaymentMethod('LINE_PAY')}>LINE Pay{!profile ? '・需登入' : ''}</button>}
               </div>
               <h3 style={{ marginTop: 18 }}>選擇取餐時間</h3>
               <div className="pickupTabs">
@@ -1594,7 +1598,6 @@ button.chip{cursor:pointer}
 .slotEmpty{grid-column:1/-1;text-align:center}
 .sheet.payLine .pickupTab.sel,.sheet.payLine .slot.sel,.sheet.payLine .slot.immediate.sel,.sheet.payLine .btn.primary,.confirmCard.payLine .btn.primary{background:#06C755;color:#fff;border-color:#06C755}
 .sheet.payOnsite .pickupTab.sel,.sheet.payOnsite .slot.sel,.sheet.payOnsite .slot.immediate.sel,.sheet.payOnsite .btn.primary,.confirmCard.payOnsite .btn.primary{background:#d96f3d;color:#fff;border-color:#d96f3d}
-
 .cancelReqList{border:1px solid rgba(31,41,37,.1);border-radius:12px;padding:10px 12px;margin:10px 0;background:var(--paper)}
 .cancelReqList p{margin:4px 0;font-size:14px}
 .reqStatus.pending{color:var(--terracotta)}
