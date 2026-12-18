@@ -1,5 +1,8 @@
 import { adminDatabaseRef } from '@/lib/firebase-admin';
 import { getPaymentDisplayStatus, isOrderCancelled, isOrderTerminal } from '@/lib/order-status';
+import { callLinePay } from '@/lib/linepay';
+import { earnOnlineOrderPointsByUserId } from '@/lib/member-points';
+import { isLinePayEnvEnabled } from '@/lib/online-payment';
 
 // 客人取消訂單申請（店主 2026-12-15 定案）：客人不能直接取消，可在
 // LIFF 指定訂單卡內申請，或在 LINE 傳「取消訂單」由系統自動找最近一筆
@@ -12,7 +15,9 @@ import { getPaymentDisplayStatus, isOrderCancelled, isOrderTerminal } from '@/li
 //     message, source: 'liff-chat' | 'line-keyword' | 'cancel-order-api',
 //     status: 'pending' | 'approved' | 'rejected',
 //     createdAt（ms）, createdAtIso, orderStatusAtRequest, orderTotal,
-//     items: [{ name, qty, flavorDisplay }],
+//     payment, paymentStatus, paymentMethod, refundRequired（已付款需退款）,
+//     pickupDate, pickupTime,
+//     items: [{ name, qty, price, flavorDisplay }],
 //     decidedAt?, decidedBy?, decisionNote?   // POS 決定時寫入
 //   }
 //   pos/cancelRequestClaims/{orderId} = { requestId, lineUserId, status, createdAt, updatedAt }
@@ -28,7 +33,11 @@ import { getPaymentDisplayStatus, isOrderCancelled, isOrderTerminal } from '@/li
 //
 // 可申請範圍（店主 2026-12-15 放寬）：未付款、還沒可取餐前都可以申請，
 // 含自動接單的 accepted／preparing；ready（可取餐）後與已完成不可申請。
-// 已付款（需退款）或付款處理中不建立申請，回覆請聯絡店家。
+// 已付款：關鍵字不建立申請、引導到 LIFF 訂單卡申請（同意後退款）；
+// 付款處理中：先向 LINE Pay 查詢原交易對帳（已付款/已逾時取消就更新訂單
+// 再依新狀態處理），結果仍未確定才擋下且不建立申請——回覆必須明說
+// 「尚未建立申請、店家不會收到」，並給下一步，避免客人以為已通知店家
+// （2026-12-18 取餐號 357 實測：客人收到卡、POS 沒反應）。
 //
 // 自動配對（LINE 關鍵字，沒指定訂單）只看「今天」的訂單（Asia/Taipei
 // 當日，另給跨午夜 2 小時寬限：昨晚深夜剛下的單過午夜仍可申請）。
@@ -50,8 +59,14 @@ export type CancelOrderRecord = {
   status?: string;
   payment?: string;
   paymentStatus?: string;
+  paymentMethod?: string;
+  paymentProvider?: string;
+  paymentRequestedAt?: string | number;
+  linePayTransactionId?: string | number | null;
+  pickupDate?: string;
+  pickupTime?: string;
   total?: number | string;
-  items?: Array<{ name?: string; qty?: number; flavorDisplay?: string }>;
+  items?: Array<{ name?: string; qty?: number; price?: number; flavorDisplay?: string }>;
   createdAt?: string | number;
   time?: string | number;
   [key: string]: unknown;
@@ -72,7 +87,13 @@ export type CancelRequest = {
   createdAtIso: string;
   orderStatusAtRequest: string;
   orderTotal: number | string;
-  items: Array<{ name: string; qty: number; flavorDisplay: string }>;
+  payment: string;
+  paymentStatus: string;
+  paymentMethod: string;
+  refundRequired: boolean;
+  pickupDate: string;
+  pickupTime: string;
+  items: Array<{ name: string; qty: number; price: number; flavorDisplay: string }>;
   decidedAt?: number | string;
   decidedBy?: string;
   decisionNote?: string;
@@ -249,6 +270,73 @@ function pickupLabel(order: CancelOrderRecord) {
   return `取餐號 ${order.pickupNo || order.orderNo}`;
 }
 
+const PROCESSING_STALE_MS = 15 * 60 * 1000;
+
+// 付款處理中擋下時的回覆：明說原因、尚未建立申請（店家不會收到）、下一步。
+function processingReplyText(order: CancelOrderRecord) {
+  const requestedAt = Date.parse(String(order.paymentRequestedAt || ''));
+  const startedAt = Number.isFinite(requestedAt) ? requestedAt : orderTime(order);
+  const stale = startedAt > 0 && Date.now() - startedAt >= PROCESSING_STALE_MS;
+  return [
+    `這筆訂單（${pickupLabel(order)}）的 LINE Pay 付款結果還沒確定，暫時無法申請取消，這次尚未建立申請，店家不會收到通知。`,
+    '請等訂單卡的付款狀態確定後再申請：變成「已付款」就到 LIFF「服務」頁點該筆訂單卡申請取消，店家同意後會退款；變成未付款／付款失敗，再傳「取消訂單」或到訂單卡申請都可以。',
+    stale
+      ? '這筆付款已處理一段時間還沒確定，請不要重複付款，直接聯絡店家協助查詢付款結果。'
+      : '請不要重複付款；若等了一段時間狀態都沒變，請直接聯絡店家協助查詢。',
+  ].join('\n');
+}
+
+// 付款處理中先向 LINE Pay 查詢原交易對帳（與補付/confirm 相同的 check）：
+// - 0123 已付款完成 → 更新訂單為已付款（補入點，冪等帳本）；
+// - 0121 顧客取消付款或等待逾時 → 更新訂單為付款失敗，之後可照未付款申請；
+// - 0110 已授權待確認或其他/查詢失敗 → 維持處理中，不在此確認收款
+//   （客人正要取消，不先扣款再退款），由原 confirm 流程或店家查詢處理。
+// 沒有交易編號（request 建立前就中斷）或 LINE Pay 未啟用時無法查詢，維持原狀。
+async function reconcileProcessingPayment(order: CancelOrderRecord): Promise<CancelOrderRecord> {
+  const transactionId = String(order.linePayTransactionId || '').trim();
+  if (!transactionId || !isLinePayEnvEnabled()) return order;
+  try {
+    const statusResponse = await callLinePay<{ returnCode?: string | number; info?: { payInfo?: unknown[] } }>({
+      method: 'GET',
+      path: `/v4/payments/requests/${encodeURIComponent(transactionId)}/check`,
+      timeoutMs: 20000,
+      acceptReturnCodes: ['0110', '0121', '0123'],
+    });
+    const statusCode = String(statusResponse.returnCode || '');
+    if (statusCode === '0123') {
+      const patch = {
+        payment: '已付款',
+        paymentStatus: 'paid',
+        linePayConfirmedAt: new Date().toISOString(),
+        linePayResult: statusResponse.info?.payInfo || null,
+        linePayError: null,
+      };
+      await adminDatabaseRef(`orders/${order.key}`).update(patch);
+      if (order.userId) {
+        try {
+          await earnOnlineOrderPointsByUserId({ userId: order.userId, orderNo: String(order.orderNo || ''), orderId: order.key });
+        } catch (awardError) {
+          console.error('[cancel-requests] LINE Pay 對帳已付款補入點失敗:', awardError);
+        }
+      }
+      return { ...order, ...patch };
+    }
+    if (statusCode === '0121') {
+      const patch = {
+        payment: '付款失敗',
+        paymentStatus: 'failed',
+        linePayError: '顧客取消付款或付款等待逾時',
+        paymentFailedAt: new Date().toISOString(),
+      };
+      await adminDatabaseRef(`orders/${order.key}`).update(patch);
+      return { ...order, ...patch };
+    }
+  } catch (error) {
+    console.error('[cancel-requests] LINE Pay 付款狀態查詢失敗，維持付款處理中:', error);
+  }
+  return order;
+}
+
 // 建立取消申請（不直接取消訂單）。orderId 有給就綁該筆（仍驗本人），
 // 沒給就綁該 LINE 帳號最近一筆可申請的未付款、未可取餐訂單（LINE 關鍵字用）。
 export async function createCancelRequest(input: {
@@ -278,6 +366,13 @@ export async function createCancelRequest(input: {
     // 不建立申請、也不拿來回覆，沒有今天的單就回找不到。
     const picked = pickAutoCancelOrder(orders);
     target = picked.target;
+    if (!target && picked.blocking && getPaymentDisplayStatus(picked.blocking) === '付款處理中') {
+      // 先對帳：付款已逾時取消就變未付款，可直接照關鍵字流程建申請；
+      // 已付款則走下方 paid 引導；仍處理中才擋下。
+      const reconciled = await reconcileProcessingPayment(picked.blocking);
+      if (isCancellableUnpaid(reconciled)) target = reconciled;
+      else picked.blocking = reconciled;
+    }
     if (!target) {
       const active = picked.blocking;
       if (active && getPaymentDisplayStatus(active) === '已付款') {
@@ -289,7 +384,7 @@ export async function createCancelRequest(input: {
       if (active && getPaymentDisplayStatus(active) === '付款處理中') {
         return {
           outcome: 'processing', request: null, order: active,
-          replyText: `你最近一筆訂單（${pickupLabel(active)}）付款處理中，暫時無法申請取消，請稍後再試或聯絡店家。`,
+          replyText: processingReplyText(active),
         };
       }
       if (active) {
@@ -312,6 +407,9 @@ export async function createCancelRequest(input: {
       replyText: `這筆訂單（${pickupLabel(target)}）已經取消了，不用再處理。`,
     };
   }
+  if (getPaymentDisplayStatus(target) === '付款處理中') {
+    target = await reconcileProcessingPayment(target);
+  }
   const payment = getPaymentDisplayStatus(target);
   // 已付款：關鍵字自動配對不處理（上面已擋），但 LIFF 指定訂單卡可申請，
   // 店家在 POS 同意後走既有退款＋撤點流程，不直接取消。
@@ -319,7 +417,7 @@ export async function createCancelRequest(input: {
   if (payment === '付款處理中') {
     return {
       outcome: 'processing', request: null, order: target,
-      replyText: `這筆訂單（${pickupLabel(target)}）付款處理中，暫時無法申請取消，請稍後再試或聯絡店家。`,
+      replyText: processingReplyText(target),
     };
   }
   const cancellableStatus = !isOrderTerminal(target) && CANCELLABLE_STATUSES.has(String(target.status || '').trim());
@@ -400,9 +498,16 @@ export async function createCancelRequest(input: {
     createdAtIso: new Date(now).toISOString(),
     orderStatusAtRequest: String(target.status || ''),
     orderTotal: target.total ?? '',
+    payment,
+    paymentStatus: String(target.paymentStatus || ''),
+    paymentMethod: String(target.paymentMethod || target.paymentProvider || ''),
+    refundRequired: payment === '已付款',
+    pickupDate: String(target.pickupDate || ''),
+    pickupTime: String(target.pickupTime || ''),
     items: (target.items || []).map((item) => ({
       name: String(item.name || '商品'),
       qty: Number(item.qty || 1),
+      price: Number(item.price || 0),
       flavorDisplay: String(item.flavorDisplay || ''),
     })),
   };

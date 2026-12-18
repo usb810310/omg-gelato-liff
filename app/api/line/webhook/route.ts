@@ -454,7 +454,7 @@ async function cancelKeywordCard(lineUserId: string, text: string): Promise<Repl
     title: '找不到可取消的訂單',
     statusLabel: '無可申請訂單',
     statusTone: 'neutral',
-    description: '只有今天尚未付款、還沒可取餐的訂單可以申請取消。剛下單的話請稍等幾秒再試；已可取餐或已付款，請直接聯絡店家。',
+    description: '關鍵字只配對今天尚未付款、還沒可取餐的訂單。剛下單的話請稍等幾秒再試；已付款請到 LIFF「服務」頁點該筆訂單卡申請取消，店家同意後會退款；已可取餐請直接聯絡店家。',
     step: 1,
     primary: viewOrderButton(),
     secondary: { label: '今日口味', action: messageAction('今日口味', '今日口味') },
@@ -486,11 +486,11 @@ async function cancelKeywordCard(lineUserId: string, text: string): Promise<Repl
       });
     }
     if (result.outcome === 'not_found') return notFound();
-    const blocked: Record<string, { title: string; label: string; tone: CancelCardInput['statusTone']; desc: string }> = {
-      paid: { title: '已付款，無法在此取消', label: '已付款', tone: 'rejected', desc: '這筆訂單已經付款，需要取消請聯絡店家協助退款處理。' },
-      processing: { title: '付款處理中', label: '付款處理中', tone: 'pending', desc: '付款還在處理，暫時無法申請取消。請稍後再試，或直接聯絡店家。' },
-      accepted: { title: '已可取餐，無法申請取消', label: '已可取餐', tone: 'rejected', desc: '這筆訂單已經可取餐或已完成，無法在這裡申請取消。需要協助請直接聯絡店家。' },
-      already_cancelled: { title: '這筆訂單已取消', label: '已取消', tone: 'approved', desc: '訂單已經取消了，不用再處理。想再來一球，隨時歡迎重新點餐。' },
+    const blocked: Record<string, { title: string; label: string; tone: CancelCardInput['statusTone'] }> = {
+      paid: { title: '已付款，請到訂單卡申請', label: '已付款', tone: 'rejected' },
+      processing: { title: '付款處理中，尚未建立申請', label: '付款處理中', tone: 'pending' },
+      accepted: { title: '已可取餐，無法申請取消', label: '已可取餐', tone: 'rejected' },
+      already_cancelled: { title: '這筆訂單已取消', label: '已取消', tone: 'approved' },
     };
     const info = blocked[result.outcome] || blocked.accepted;
     return cancelFlexCard({
@@ -498,11 +498,15 @@ async function cancelKeywordCard(lineUserId: string, text: string): Promise<Repl
       title: info.title,
       statusLabel: info.label,
       statusTone: info.tone,
-      description: info.desc,
+      // 說明直接用後端判定文案（含原因與下一步），卡片與實際狀態一致：
+      // 付款處理中會明說尚未建立申請、店家不會收到、狀態確定後如何再申請。
+      description: result.replyText,
       pickupNo, orderNo, items, total,
       step: 1,
       primary: viewOrderButton(orderNo || undefined),
-      secondary: { label: '今日口味', action: messageAction('今日口味', '今日口味') },
+      secondary: result.outcome === 'processing'
+        ? { label: '付款確定後再申請', action: messageAction('付款確定後再申請', '取消訂單') }
+        : { label: '今日口味', action: messageAction('今日口味', '今日口味') },
     });
   } catch (error) {
     console.error('[line-webhook] 建立取消申請失敗', error);
