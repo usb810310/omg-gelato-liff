@@ -13,7 +13,7 @@ import liff from '@line/liff';
 import QRCode from 'qrcode';
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getDatabase, onValue, ref } from 'firebase/database';
-import { findClosureAnnouncement, getShopStatus, specialDayFor, TOMORROW_FRESH_NOTE, type Announcement, type BusinessHours } from '@/lib/business-hours';
+import { findClosureAnnouncement, getShopStatus, specialDayFor, type Announcement, type BusinessHours } from '@/lib/business-hours';
 import { MEMBER_REWARD_OPTIONS } from '@/lib/member-rewards';
 import { HALF_OFF_DUO, HALF_OFF_SOLO, NAV_HOME_ICON, OMG_LOGO, PRODUCT_DUO, PRODUCT_SHARE, PRODUCT_SOLO, VOUCHER_FREE_DUO, VOUCHER_FREE_SOLO } from './product-images';
 
@@ -1255,10 +1255,11 @@ export default function LiffV2() {
           <div className="sheet" role="dialog" aria-modal="true" aria-label="確認訂單與取餐時間" onClick={(e) => e.stopPropagation()}>
             <div className="sheetHandle" aria-hidden="true" />
             <h2>確認訂單</h2>
-            <p className="muted">選好取餐日期與時間，按確認送出才會下單；還沒送出前都可以返回修改。</p>
             <div className="sheetBody">
-              {cart.map((i, idx) => <p key={idx} className="row"><span>{i.name}（{i.flavors.join(' / ')}）×{i.qty}</span><strong className="amount">${i.price * i.qty}</strong></p>)}
-              <p className="row"><span className="muted">付款完成後{cartPoints > 0 ? `回饋 ${cartPoints} 點` : '集點'}</span><strong className="amount">合計 ${cartTotal}</strong></p>
+              <div className="orderList">
+                {cart.map((i, idx) => <p key={idx} className="row"><span>{i.name}（{i.flavors.join(' / ')}）×{i.qty}</span><strong className="amount">${i.price * i.qty}</strong></p>)}
+                <p className="row"><span className="muted">付款完成後{cartPoints > 0 ? `回饋 ${cartPoints} 點` : '集點'}</span><strong className="amount">合計 ${cartTotal}</strong></p>
+              </div>
               {customerNote.trim() && <p className="muted">備註：{customerNote.trim()}</p>}
               <h3 style={{ marginTop: 18 }}>付款方式</h3>
               <div className="pickupTabs" role="radiogroup" aria-label="付款方式">
@@ -1278,7 +1279,6 @@ export default function LiffV2() {
                   {tomorrowAvailable ? '明天' : tomorrowUnavailableReason}
                 </button>
               </div>
-              <p className="muted">{tomorrowAvailable ? '連續營業，冰淇淋隔夜繼續賣，可預訂明天取餐。' : !shop.todayIsBusinessDay ? `${TOMORROW_FRESH_NOTE}，今天店休不能預訂明天。` : shop.kind === 'before-open' && !shop.canOrderToday ? '今日口味製作中，開店後開放訂購。' : `${TOMORROW_FRESH_NOTE}。`}</p>
               <div className="slotGrid">
                 {immediateAvailable && (
                   <button type="button" disabled={submitting} className={`slot immediate ${pickupSlot === 'immediate' ? 'sel' : ''}`}
@@ -1389,6 +1389,8 @@ html,body{background:#f6f5f0}
 .grid2 .card{margin:0}
 .row{display:flex;justify-content:space-between;align-items:center;gap:12px}
 .row>*{min-width:0}
+.orderList{border-top:1px solid rgba(31,41,37,.12);border-bottom:1px solid rgba(31,41,37,.12);padding:10px 0;margin:6px 0 4px}
+.orderList .row{margin:6px 0}
 .orderCard{padding:18px}.orderCardHead{align-items:center}.pickupNo{font-size:24px;font-weight:900;letter-spacing:.02em;color:var(--ink)}.statusPill{flex:none;padding:5px 12px;border-radius:999px;font-size:14px;font-weight:800;line-height:1.4;background:var(--mist);color:var(--forest)}.statusPill.wait{background:#d96f3d;color:#fff}.statusPill.doing{background:#e8ebe5;color:#173f35}.statusPill.ready{background:#173f35;color:#fff}.statusPill.done{background:#2e7d4f;color:#fff}.statusPill.rejected{background:#c0392b;color:#fff}.statusPill.cancelled{background:#e5e7eb;color:#4b5563}.statusPill.voided{background:#6b7280;color:#fff}.statusPill.cancelPending{background:#fff3cd;color:#8a5a00}.orderMeta{margin:2px 0}.orderInfo{margin:12px 0 8px;font-weight:700;color:var(--ink)}.orderItem{margin:6px 0}.orderItem p{margin:0}.orderFlavor{margin-top:2px}.orderFoot{margin:14px 0 0;padding-top:12px;border-top:1px solid rgba(31,41,37,.08)}.orderTotal{font-size:24px;font-weight:900;color:var(--ink)}
 .muted{color:rgba(31,41,37,.55);font-size:14px;line-height:1.55}
 .product{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
