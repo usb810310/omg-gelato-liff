@@ -284,11 +284,21 @@ async function writeCancelRequestRefundError(
   try {
     const requestId = cancelRequestId || await findPendingCancelRequestId(order);
     if (!requestId || !/^[A-Za-z0-9_-]{1,128}$/.test(requestId)) return;
-    await adminDatabaseRef(`pos/cancelRequests/${requestId}`).update({
-      refundError: record,
-      refundErrorCode: record?.code ?? null,
-      refundErrorMessage: record?.message ?? null,
-      refundErrorAt: record?.at ?? null,
+    // transaction append 歷史，避免併發覆寫；成功清最新 refundError 但保留
+    // refundErrorHistory 供 POS 設定/錯誤紀錄頁查詢（保留最近 20 筆）。
+    await adminDatabaseRef(`pos/cancelRequests/${requestId}`).transaction((current) => {
+      if (!current || typeof current !== 'object') return current;
+      const history = Array.isArray(current.refundErrorHistory) ? current.refundErrorHistory : [];
+      return {
+        ...current,
+        refundError: record,
+        refundErrorCode: record?.code ?? null,
+        refundErrorMessage: record?.message ?? null,
+        refundErrorAt: record?.at ?? null,
+        refundErrorHistory: record
+          ? [...history, { ...record, orderNo: String(order.orderNo ?? '') }].slice(-20)
+          : history,
+      };
     });
   } catch (writeError) {
     // 紀錄寫入失敗不能蓋掉原本的退款結果；只留錯誤碼與訂單編號。

@@ -21,6 +21,7 @@ import { isLinePayEnvEnabled } from '@/lib/online-payment';
 //     decidedAt?, decidedBy?, decisionNote?   // POS 決定時寫入
 //     refundError?: { code, message, at } | null  // 同意後退款失敗紀錄，成功清掉
 //     refundErrorCode?/refundErrorMessage?/refundErrorAt?  // 同上攤平欄位供 POS 顯示
+//     refundErrorHistory?: [{ code, message, at, orderNo }]  // 失敗歷史，成功不清
 //   }
 //   pos/cancelRequestClaims/{orderId} = { requestId, lineUserId, status, createdAt, updatedAt }
 //     同一訂單防重複申請的原子佔位；POS 只更新 cancelRequests 的 status 也可，
@@ -103,6 +104,7 @@ export type CancelRequest = {
   refundErrorCode?: string | null;
   refundErrorMessage?: string | null;
   refundErrorAt?: string | null;
+  refundErrorHistory?: Array<{ code: string; message: string; at: string; orderNo: string }>;
 };
 
 export type ChatMessage = {
