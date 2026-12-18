@@ -72,11 +72,11 @@ function normalizeOne(id: string, raw: unknown): OnlineProduct | null {
     flavorMinSelect: range.min,
     flavorMaxSelect: range.max,
     allowDuplicate: row.allowDuplicate === true,
-    sortOrder: Number.isFinite(Number(row.sortOrder)) ? Number(row.sortOrder) : 9999,
+    sortOrder: Number.isFinite(Number(row.onlineSortOrder)) && row.onlineSortOrder != null && row.onlineSortOrder !== '' ? Number(row.onlineSortOrder) : (Number.isFinite(Number(row.sortOrder)) ? Number(row.sortOrder) : 9999),
   };
 }
 
-// pos/products 可能是物件（id -> 商品）或陣列；正規化後依 sortOrder 排序。
+// pos/products 可能是物件（id -> 商品）或陣列；正規化後依 onlineSortOrder（無值退回 sortOrder）排序。
 // 無上架商品（空清單/格式不符）回空陣列，由呼叫端決定 fallback。
 export function normalizeOnlineProducts(raw: unknown): OnlineProduct[] {
   const entries: Array<[string, unknown]> = Array.isArray(raw)

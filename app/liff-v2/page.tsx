@@ -843,7 +843,15 @@ export default function LiffV2() {
         ...(order ? { orderId: order.id, orderNo: order.orderNo } : {}),
       });
       setChatMessages(r.messages || []);
-      setCancelRequests(r.cancelRequests || []);
+      // 取消申請送出後立即顯示等待核准，不等下一次輪詢清單回來。
+      setCancelRequests((prev) => {
+        const list = (r.cancelRequests || []) as CancelRequest[];
+        const req = r.cancelRequest as CancelRequest | undefined;
+        if (req && (r.outcome === 'created' || r.outcome === 'duplicate') && !list.some((x) => x.id === req.id)) {
+          return [req, ...list.filter((x) => x.id !== req.id)];
+        }
+        return list.length ? list : prev;
+      });
       setChatInput('');
       if (r.outcome === 'created') showToast('取消申請已送出，請等店家確認');
       else if (r.outcome === 'duplicate') showToast('已送出申請，正在等店家確認');
@@ -1193,7 +1201,7 @@ export default function LiffV2() {
                 </div>
               ))}
               <p className="row orderFoot"><span>{paid ? (o.paymentMethod === 'LINE_PAY' ? '已付款・LINE Pay' : '已付款') : o.paymentMethod === 'LINE_PAY' ? 'LINE Pay 未付款' : '現場付款'}</span><strong className="orderTotal">${o.total}</strong></p>
-              {cancelReq && !cancelPending ? <p className="muted">取消申請：<strong>{CANCEL_REQUEST_LABEL[cancelReq.status] || cancelReq.status}</strong>{cancelReq.decisionNote ? `・${cancelReq.decisionNote}` : ''}</p> : null}
+              {cancelPending ? <p className="muted">取消申請已送出，等待店家核准；核准前訂單還沒有取消，結果會顯示在這張訂單卡。</p> : cancelReq ? <p className="muted">取消申請：<strong>{CANCEL_REQUEST_LABEL[cancelReq.status] || cancelReq.status}</strong>{cancelReq.decisionNote ? `・${cancelReq.decisionNote}` : ''}</p> : null}
               {!paid && o.paymentStatus !== 'processing' && o.payment !== '付款處理中' && linePayEnabled && profile
                 && ['', 'waiting', 'waiting_accept', 'pending', 'accepted', 'preparing'].includes(String(o.status || '')) && (
                 <button className="btn" disabled={busy} onClick={() => { setBusy(true); startLinePay(String(o.orderNo || '')).then((done) => { if (done) void refreshMember(); }).catch(() => showToast('LINE Pay 尚未完成，請稍後再試')).finally(() => setBusy(false)); }}>用 LINE Pay 付款</button>
