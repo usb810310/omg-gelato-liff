@@ -1301,7 +1301,7 @@ export default function LiffV2() {
 
       {checkoutOpen && cart.length > 0 && (
         <div className="sheetWrap" onClick={() => { if (!submitting) setCheckoutOpen(false); }}>
-          <div className="sheet" role="dialog" aria-modal="true" aria-label="確認訂單與取餐時間" onClick={(e) => e.stopPropagation()}>
+          <div className={`sheet ${paymentMethod === 'LINE_PAY' ? 'payLine' : 'payOnsite'}`} role="dialog" aria-modal="true" aria-label="確認訂單與取餐時間" onClick={(e) => e.stopPropagation()}>
             <div className="sheetHandle" aria-hidden="true" />
             <h2>確認訂單</h2>
             <div className="sheetBody">
@@ -1354,7 +1354,7 @@ export default function LiffV2() {
 
       {confirmSubmitOpen && cart.length > 0 && (
         <div className="confirmWrap" onClick={() => { if (!submitting) setConfirmSubmitOpen(false); }}>
-          <div className="confirmCard" role="dialog" aria-modal="true" aria-label="確認送出訂單" onClick={(e) => e.stopPropagation()}>
+          <div className={`confirmCard ${paymentMethod === 'LINE_PAY' ? 'payLine' : 'payOnsite'}`} role="dialog" aria-modal="true" aria-label="確認送出訂單" onClick={(e) => e.stopPropagation()}>
             <h2>確認送出訂單？</h2>
             <p className="muted">按下後訂單即送出</p>
             <div className="confirmSummary">
@@ -1592,6 +1592,9 @@ button.chip{cursor:pointer}
 .slot.immediate{grid-column:1/-1;background:var(--mist);border-color:var(--forest);color:var(--forest);font-size:16px}
 .slot.immediate.sel{background:var(--forest);color:#fff}
 .slotEmpty{grid-column:1/-1;text-align:center}
+.sheet.payLine .pickupTab.sel,.sheet.payLine .slot.sel,.sheet.payLine .slot.immediate.sel,.sheet.payLine .btn.primary,.confirmCard.payLine .btn.primary{background:#06C755;color:#fff;border-color:#06C755}
+.sheet.payOnsite .pickupTab.sel,.sheet.payOnsite .slot.sel,.sheet.payOnsite .slot.immediate.sel,.sheet.payOnsite .btn.primary,.confirmCard.payOnsite .btn.primary{background:#d96f3d;color:#fff;border-color:#d96f3d}
+
 .cancelReqList{border:1px solid rgba(31,41,37,.1);border-radius:12px;padding:10px 12px;margin:10px 0;background:var(--paper)}
 .cancelReqList p{margin:4px 0;font-size:14px}
 .reqStatus.pending{color:var(--terracotta)}
