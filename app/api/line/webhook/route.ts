@@ -267,7 +267,7 @@ async function recordKeywordMessage(
 // ── 取消訂單 Flex 卡片（店主 2026-12-16：要專業設計感）────────────
 // 與 LIFF 五分頁同一套品牌色：深綠 #173F35、紙色 #FAF6EF、陶土橘 #B36A3C。
 // 卡片是發出當下的快照、不會自動更新，所以卡上明寫提醒，客人點
-// 「查詢取消結果」按鈕（message action，等同傳「取消結果」）拿最新狀態。
+// 取消結果卡為瘦身版（無訂單內容、無按鈕），傳「取消結果」拿最新狀態。
 // 全程 Reply API，不佔推播額度；申請邏輯不變，店家在 POS 同意才取消。
 type CancelCardInput = {
   eyebrow: string;
@@ -281,7 +281,10 @@ type CancelCardInput = {
   total?: number | string;
   step?: 1 | 2 | 3;
   note?: string;
-  primary: { label: string; action: Record<string, unknown> };
+  // 瘦身版（店主 2026-12-18）：不顯示訂單內容區塊、沒有 footer 按鈕，
+  // 只留深綠頭、狀態膠囊、取餐號、說明、進度條、訂單編號。
+  slim?: boolean;
+  primary?: { label: string; action: Record<string, unknown> };
   secondary?: { label: string; action: Record<string, unknown> };
 };
 
@@ -388,7 +391,7 @@ function cancelFlexCard(input: CancelCardInput): ReplyMessage {
                 ],
               },
               { type: 'text', text: input.description, size: 'sm', color: '#4A4238', wrap: true, margin: 'md', lineSpacing: '4px' },
-              ...(itemRows.length || hasTotal
+              ...(!input.slim && (itemRows.length || hasTotal)
                 ? [{
                     type: 'box', layout: 'vertical', margin: 'lg', paddingAll: '12px',
                     backgroundColor: '#FFFFFF', cornerRadius: '12px',
@@ -415,23 +418,29 @@ function cancelFlexCard(input: CancelCardInput): ReplyMessage {
                 : []),
               {
                 type: 'text',
-                text: input.note || '這張卡片是發出當下的狀態，不會自動更新；點下方按鈕查詢最新結果。',
+                text: input.note || (input.slim
+                  ? '這張卡片是發出當下的狀態，不會自動更新。'
+                  : '這張卡片是發出當下的狀態，不會自動更新；點下方按鈕查詢最新結果。'),
                 size: 'xxs', color: '#A79B8C', wrap: true, margin: 'sm', lineSpacing: '3px',
               },
             ],
           },
         ],
       },
-      footer: {
-        type: 'box', layout: 'vertical', paddingAll: '12px', spacing: 'sm',
-        backgroundColor: '#FAF6EF',
-        contents: [
-          { type: 'button', style: 'primary', height: 'md', color: '#173F35', action: input.primary.action },
-          ...(input.secondary
-            ? [{ type: 'button', style: 'secondary', height: 'md', action: input.secondary.action }]
-            : []),
-        ],
-      },
+      ...(input.slim || !input.primary
+        ? {}
+        : {
+            footer: {
+              type: 'box', layout: 'vertical', paddingAll: '12px', spacing: 'sm',
+              backgroundColor: '#FAF6EF',
+              contents: [
+                { type: 'button', style: 'primary', height: 'md', color: '#173F35', action: input.primary.action },
+                ...(input.secondary
+                  ? [{ type: 'button', style: 'secondary', height: 'md', action: input.secondary.action }]
+                  : []),
+              ],
+            },
+          }),
     },
   };
 }
@@ -485,10 +494,9 @@ async function cancelKeywordCard(lineUserId: string, text: string): Promise<Repl
         description: result.outcome === 'created'
           ? '已通知店家。店家確認前，訂單還沒有取消，請先不要重複申請。'
           : '這筆訂單已經送出取消申請，正在等店家確認，不用重複申請。',
-        pickupNo, orderNo, items, total,
+        pickupNo, orderNo,
         step: 2,
-        primary: resultButton(),
-        secondary: viewOrderButton(),
+        slim: true,
       });
     }
     if (result.outcome === 'not_found') return notFound();
@@ -536,10 +544,9 @@ async function cancelResultCard(lineUserId: string): Promise<ReplyMessage> {
     title: '目前沒有申請紀錄',
     statusLabel: '無申請紀錄',
     statusTone: 'neutral',
-    description: '需要取消今天的訂單，點下方「申請取消訂單」，系統會幫你通知店家確認。',
+    description: '需要取消今天的訂單，請傳「取消訂單」，系統會幫你通知店家確認。',
     step: 1,
-    primary: { label: '申請取消訂單', action: messageAction('申請取消訂單', '取消訂單') },
-    secondary: viewOrderButton(),
+    slim: true,
   });
   if (!lineUserId) return none();
   try {
@@ -549,8 +556,7 @@ async function cancelResultCard(lineUserId: string): Promise<ReplyMessage> {
       eyebrow: '取消申請結果',
       pickupNo: String(latest.pickupNo || latest.orderNo || ''),
       orderNo: String(latest.orderNo || ''),
-      items: latest.items,
-      total: latest.orderTotal,
+      slim: true,
     };
     const note = latest.decisionNote ? `店家備註：${latest.decisionNote}` : undefined;
     if (latest.status === 'approved') {
@@ -558,8 +564,6 @@ async function cancelResultCard(lineUserId: string): Promise<ReplyMessage> {
         ...base, title: '店家已同意取消', statusLabel: '已取消', statusTone: 'approved',
         description: '這筆訂單已取消完成。謝謝你告訴我們，期待下次再為你挖一球。',
         step: 3, note,
-        primary: orderButton(),
-        secondary: viewOrderButton(),
       });
     }
     if (latest.status === 'rejected') {
@@ -567,16 +571,12 @@ async function cancelResultCard(lineUserId: string): Promise<ReplyMessage> {
         ...base, title: '店家未同意取消', statusLabel: '訂單保留', statusTone: 'rejected',
         description: '這筆訂單會照常保留，請依取餐號到店取餐。需要協助請直接聯絡店家。',
         step: 3, note,
-        primary: viewOrderButton(),
-        secondary: pointsButton(),
       });
     }
     return cancelFlexCard({
       ...base, title: '等待店家確認', statusLabel: '待店家確認', statusTone: 'pending',
-      description: '申請已送到店家，訂單還沒有取消。店家確認後，點下方按鈕查詢最新結果。',
+      description: '申請已送到店家，訂單還沒有取消。店家確認後，傳「取消結果」查詢最新結果。',
       step: 2, note,
-      primary: resultButton(),
-      secondary: viewOrderButton(),
     });
   } catch (error) {
     console.error('[line-webhook] 查詢取消申請結果失敗', error);
@@ -585,10 +585,9 @@ async function cancelResultCard(lineUserId: string): Promise<ReplyMessage> {
       title: '暫時查不到結果',
       statusLabel: '請稍後再試',
       statusTone: 'neutral',
-      description: '不好意思，現在查不到取消申請結果。請稍後再點一次查詢。',
+      description: '不好意思，現在查不到取消申請結果。請稍後再傳「取消結果」查詢。',
       step: 2,
-      primary: resultButton(),
-      secondary: viewOrderButton(),
+      slim: true,
     });
   }
 }
