@@ -18,6 +18,9 @@ import { getPaymentDisplayStatus } from '@/lib/order-status';
 // 取消以外的自訂提醒關鍵字仍寫入 pos/lineKeywordMessages 供 POS 提醒：
 // pos/settings/lineKeywordAlert 的 title / body / keywords，未設定時用預設。
 // 其他關鍵字用 Reply API 回覆；非關鍵字訊息不回覆，避免干擾客服對話。
+// 自訂關鍵字回覆（pos/settings/keywordReplies，POS 端維護）：內建功能
+// 關鍵字全部沒命中才讀、才比對，所以與內建重複（或包含內建字串）的
+// 自訂條目永遠不會觸發，內建優先。命中一樣走免費 Reply API。
 // 需要 env：LINE_CHANNEL_SECRET（Messaging API channel 的 Channel secret，驗簽用）、
 // LINE_CHANNEL_ACCESS_TOKEN（既有，Reply API 用）。
 export const runtime = 'nodejs';
@@ -674,6 +677,71 @@ async function keywordReply(text: string): Promise<string | null> {
   return null;
 }
 
+// 自訂關鍵字回覆（POS 端寫入 pos/settings/keywordReplies）：陣列或 RTDB
+// 物件（{ id: {…} } / { "0": {…} }）皆可，欄位 id/keyword/reply/
+// enabled/sortOrder。只在內建關鍵字全部沒命中時才讀（呼叫端保證），
+// 所以自訂條目若與內建重複、或關鍵字包含內建字串（如「點數查詢」含
+// 「點數」），永遠輪不到、內建優先。讀取失敗只記 log 回 null，不影響
+// 內建回覆與其他訊息（非關鍵字仍不回覆）。
+// 比對規則：與內建一致用「包含」，客人打「請問有停車嗎」也能命中
+// 「停車」；但單字關鍵字（如「冰」）包含比對幾乎句句誤觸，改要求
+// 整則訊息精確等於該字才觸發。依 sortOrder 由小到大、同序保持原
+// 順序，第一筆命中就回覆；enabled 明確為 false/0/'false' 才停用
+// （欄位缺漏視為啟用，容忍 POS 舊資料）。
+type CustomKeywordReply = {
+  keyword: string;
+  reply: string;
+  sortOrder: number;
+  index: number;
+};
+
+function parseCustomKeywordReplies(raw: unknown): CustomKeywordReply[] {
+  const entries: unknown[] = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object'
+      ? Object.values(raw as Record<string, unknown>)
+      : [];
+  const parsed: CustomKeywordReply[] = [];
+  entries.forEach((entry, index) => {
+    if (!entry || typeof entry !== 'object') return;
+    const item = entry as Record<string, unknown>;
+    if (item.enabled === false || item.enabled === 0 || item.enabled === 'false') return;
+    const keyword = typeof item.keyword === 'string' ? item.keyword.trim().slice(0, 100) : '';
+    const reply = typeof item.reply === 'string' ? item.reply.trim().slice(0, 5000) : '';
+    if (!keyword || !reply) return;
+    const sortOrder = Number(item.sortOrder);
+    parsed.push({
+      keyword,
+      reply,
+      sortOrder: Number.isFinite(sortOrder) ? sortOrder : Number.MAX_SAFE_INTEGER,
+      index,
+    });
+  });
+  parsed.sort((a, b) => a.sortOrder - b.sortOrder || a.index - b.index);
+  return parsed;
+}
+
+async function loadCustomKeywordReplies(): Promise<CustomKeywordReply[]> {
+  try {
+    const raw = await firebaseGet<unknown>('pos/settings/keywordReplies');
+    return parseCustomKeywordReplies(raw);
+  } catch (error) {
+    console.error('[line-webhook] 讀取 pos/settings/keywordReplies 失敗，略過自訂關鍵字', error);
+    return [];
+  }
+}
+
+function matchCustomKeywordReply(
+  text: string,
+  replies: CustomKeywordReply[],
+): string | null {
+  const normalized = text.trim();
+  const hit = replies.find(({ keyword }) => (
+    keyword.length >= 2 ? normalized.includes(keyword) : normalized === keyword
+  ));
+  return hit ? hit.reply : null;
+}
+
 export async function POST(request: Request) {
   const secret = process.env.LINE_CHANNEL_SECRET?.trim();
   if (!secret) {
@@ -700,6 +768,8 @@ export async function POST(request: Request) {
     (event) => event.type === 'message' && event.message?.type === 'text',
   );
   const alertSettings = hasTextMessage ? await loadAlertSettings() : null;
+  // 自訂關鍵字清單整批最多讀一次，而且只在某則訊息內建全沒命中時才讀。
+  let customRepliesPromise: Promise<CustomKeywordReply[]> | null = null;
 
   for (const event of events) {
     if (event.type !== 'message' || event.message?.type !== 'text') continue;
@@ -726,8 +796,18 @@ export async function POST(request: Request) {
     // 取消以外的自訂提醒關鍵字：寫入 POS 提醒後不自動回覆、不推播。
     if (alertSettings && await recordKeywordMessage(event, text, alertSettings)) continue;
     if (!event.replyToken) continue;
+    // 內建功能關鍵字先比對（今日口味/口味/營業時間/幾點/點餐/訂購/
+    // 點數/集點/會員點數/地址/在哪，加上上方訂單狀態/取消系列）；
+    // 全部沒命中才讀自訂清單比對，命中用免費 Reply 回覆文字；
+    // 都沒命中就不回覆，留給客服人工處理。
     const reply = await keywordReply(text);
-    if (reply) await replyText(event.replyToken, reply);
+    if (reply) {
+      await replyText(event.replyToken, reply);
+      continue;
+    }
+    customRepliesPromise ??= loadCustomKeywordReplies();
+    const customReply = matchCustomKeywordReply(text, await customRepliesPromise);
+    if (customReply) await replyText(event.replyToken, customReply);
   }
 
   return NextResponse.json({ ok: true });
