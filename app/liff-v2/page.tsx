@@ -85,7 +85,7 @@ const STATUS_LABEL: Record<string, string> = {
 // 服務頁訂單卡（店主 2026-12-18 指定配置）：狀態色、日期時間格式，缺欄位不顯示不編造。
 const STATUS_TONE: Record<string, string> = {
   waiting_accept: 'wait', pending: 'wait', accepted: 'doing', preparing: 'doing',
-  ready: 'ready', completed: 'done', cancelled: 'off', rejected: 'off', voided: 'off',
+  ready: 'ready', completed: 'done', cancelled: 'cancelled', rejected: 'rejected', voided: 'voided',
 };
 function formatOrderDateTime(o: Order) {
   const at = eventTime(o.createdAt) || eventTime(o.time) || eventTime(o.date);
@@ -1097,9 +1097,11 @@ export default function LiffV2() {
           {orders.length ? displayOrders.slice(0, 10).map((o) => {
             const isHighlighted = highlightOrderNo && String(o.orderNo) === highlightOrderNo;
             const paid = o.paymentStatus === 'paid' || o.payment === '已付款';
+            const cancelReq = cancelRequests.find((r) => String(r.orderNo) === String(o.orderNo) || (o.id && r.orderId === o.id));
+            const cancelPending = cancelReq?.status === 'pending';
             return (
             <article key={String(o.id || o.orderNo)} id={`order-${o.orderNo}`} className={`card orderCard ${isHighlighted ? 'highlight' : ''}`}>
-              <p className="row orderCardHead"><strong className="pickupNo">取餐號：{o.pickupNo || o.orderNo}</strong><span className={`statusPill ${STATUS_TONE[String(o.status || '')] || 'wait'}`}>「{STATUS_LABEL[String(o.status || '')] || o.status}」</span></p>
+              <p className="row orderCardHead"><strong className="pickupNo">取餐號：{o.pickupNo || o.orderNo}</strong><span className={`statusPill ${cancelPending ? 'cancelPending' : STATUS_TONE[String(o.status || '')] || 'wait'}`}>{cancelPending ? '取消申請中' : STATUS_LABEL[String(o.status || '')] || o.status}</span></p>
               {o.orderNo ? <p className="muted orderMeta">訂單編號 {o.orderNo}</p> : null}
               {formatOrderDateTime(o) ? <p className="muted orderMeta">下單時間 {formatOrderDateTime(o)}</p> : null}
               {pickupInfoLabel(o) ? <p className="orderInfo">訂單資訊&nbsp;&nbsp;{pickupInfoLabel(o)}</p> : null}
@@ -1110,10 +1112,7 @@ export default function LiffV2() {
                 </div>
               ))}
               <p className="row orderFoot"><span>{paid ? '已付款' : '現場付款'}</span><strong className="orderTotal">${o.total}</strong></p>
-              {(() => {
-                const req = cancelRequests.find((r) => String(r.orderNo) === String(o.orderNo) || (o.id && r.orderId === o.id));
-                return req ? <p className="muted">取消申請：<strong>{CANCEL_REQUEST_LABEL[req.status] || req.status}</strong>{req.decisionNote ? `・${req.decisionNote}` : ''}</p> : null;
-              })()}
+              {cancelReq && !cancelPending ? <p className="muted">取消申請：<strong>{CANCEL_REQUEST_LABEL[cancelReq.status] || cancelReq.status}</strong>{cancelReq.decisionNote ? `・${cancelReq.decisionNote}` : ''}</p> : null}
               {!paid && o.paymentStatus !== 'processing' && o.payment !== '付款處理中'
                 && ['', 'waiting', 'waiting_accept', 'pending', 'accepted', 'preparing'].includes(String(o.status || ''))
                 && !cancelRequests.some((r) => r.status === 'pending' && (String(r.orderNo) === String(o.orderNo) || (o.id && r.orderId === o.id))) && (
@@ -1339,7 +1338,7 @@ html,body{background:#f6f5f0}
 .grid2 .card{margin:0}
 .row{display:flex;justify-content:space-between;align-items:center;gap:12px}
 .row>*{min-width:0}
-.orderCard{padding:18px}.orderCardHead{align-items:center}.pickupNo{font-size:24px;font-weight:900;letter-spacing:.02em;color:var(--ink)}.statusPill{flex:none;padding:5px 12px;border-radius:999px;font-size:14px;font-weight:800;line-height:1.4;background:var(--mist);color:var(--forest)}.statusPill.wait{background:#fdf0e2;color:#b85c2e}.statusPill.doing{background:#e8ebe5;color:#173f35}.statusPill.ready{background:#173f35;color:#fff}.statusPill.done{background:#e8ebe5;color:rgba(31,41,37,.6)}.statusPill.off{background:#fdecea;color:#b3261e}.orderMeta{margin:2px 0}.orderInfo{margin:12px 0 8px;font-weight:700;color:var(--ink)}.orderItem{margin:6px 0}.orderItem p{margin:0}.orderFlavor{margin-top:2px}.orderFoot{margin:14px 0 0;padding-top:12px;border-top:1px solid rgba(31,41,37,.08)}.orderTotal{font-size:24px;font-weight:900;color:var(--ink)}
+.orderCard{padding:18px}.orderCardHead{align-items:center}.pickupNo{font-size:24px;font-weight:900;letter-spacing:.02em;color:var(--ink)}.statusPill{flex:none;padding:5px 12px;border-radius:999px;font-size:14px;font-weight:800;line-height:1.4;background:var(--mist);color:var(--forest)}.statusPill.wait{background:#d96f3d;color:#fff}.statusPill.doing{background:#e8ebe5;color:#173f35}.statusPill.ready{background:#173f35;color:#fff}.statusPill.done{background:#2e7d4f;color:#fff}.statusPill.rejected{background:#c0392b;color:#fff}.statusPill.cancelled{background:#e5e7eb;color:#4b5563}.statusPill.voided{background:#6b7280;color:#fff}.statusPill.cancelPending{background:#fff3cd;color:#8a5a00}.orderMeta{margin:2px 0}.orderInfo{margin:12px 0 8px;font-weight:700;color:var(--ink)}.orderItem{margin:6px 0}.orderItem p{margin:0}.orderFlavor{margin-top:2px}.orderFoot{margin:14px 0 0;padding-top:12px;border-top:1px solid rgba(31,41,37,.08)}.orderTotal{font-size:24px;font-weight:900;color:var(--ink)}
 .muted{color:rgba(31,41,37,.55);font-size:14px;line-height:1.55}
 .product{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
 .productList{display:flex;flex-direction:column;gap:12px}
