@@ -824,17 +824,12 @@ export default function Home() {
     if (!LINE_PAY_ENABLED || !order.orderNo || !profile?.userId || payingOrderNo) return;
     setPayingOrderNo(order.orderNo);
     try {
+      const accessToken = sessionAccessToken();
+      if (!accessToken) throw new Error('無法取得 LINE 登入驗證，請重新開啟此頁面');
       const response = await fetch('/api/linepay/request', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userId: profile.userId,
-          displayName: profile.displayName,
-          orderNo: order.orderNo,
-          amount: Number(order.total || 0),
-          items: order.items || [],
-          remark: order.remark || '',
-        }),
+        body: JSON.stringify({ orderNo: order.orderNo, accessToken }),
       });
       const result = await response.json().catch(() => ({}));
       const paymentUrls = result.info?.paymentUrl || result.paymentUrl || {};

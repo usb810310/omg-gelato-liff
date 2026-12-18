@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import liff from '@line/liff';
 import QRCode from 'qrcode';
 import { MEMBER_REWARD_OPTIONS, type MemberRewardType } from '@/lib/member-rewards';
@@ -47,6 +47,7 @@ export default function MemberV2Page() {
   const [showAllEntries, setShowAllEntries] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [serviceTab, setServiceTab] = useState<ServiceTab>('member');
+  const pendingLinePayOrderNo = useRef<string | null>(null);
   const demoMode = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('preview') === '1';
 
   const accessToken = () => liff.getAccessToken() || '';
@@ -134,6 +135,17 @@ export default function MemberV2Page() {
     return () => { cancelled = true; window.clearInterval(timer); };
   }, []);
 
+  useEffect(() => {
+    const handleMenuLinePayStart = (event: MessageEvent<{ type?: string; orderNo?: string }>) => {
+      if ((event.origin !== APP_ORIGIN && event.origin !== window.location.origin) || event.data?.type !== 'OMG_LINEPAY_START' || !event.data.orderNo) return;
+      pendingLinePayOrderNo.current = String(event.data.orderNo);
+      setServiceTab('orders');
+      setMessage('訂單已建立，正在開啟 LINE Pay…');
+    };
+    window.addEventListener('message', handleMenuLinePayStart);
+    return () => window.removeEventListener('message', handleMenuLinePayStart);
+  }, []);
+
   const login = () => liff.login({ redirectUri: window.location.href });
   const openService = (tab: ServiceTab) => {
     setServiceTab(tab);
@@ -180,7 +192,15 @@ export default function MemberV2Page() {
 
   if (serviceTab !== 'member') return <main className={styles.shell}>
     <header className={styles.serviceTopbar}><button type="button" className={styles.iconButton} onClick={() => openService('member')} aria-label="回到會員錢包">‹</button><div><span>OMG! GELATO</span><strong>{serviceTitles[serviceTab]}</strong></div><span className={styles.serviceBadge}>單一 LIFF</span></header>
-    <iframe className={styles.serviceFrame} src={serviceSources[serviceTab]} title={serviceTitles[serviceTab]} onLoad={(event) => event.currentTarget.contentWindow?.postMessage({ type: 'OMG_LIFF_SESSION', accessToken: accessToken() }, APP_ORIGIN)} />
+    <iframe className={styles.serviceFrame} src={serviceSources[serviceTab]} title={serviceTitles[serviceTab]} onLoad={(event) => {
+      const frameWindow = event.currentTarget.contentWindow;
+      frameWindow?.postMessage({ type: 'OMG_LIFF_SESSION', accessToken: accessToken() }, APP_ORIGIN);
+      if (serviceTab === 'orders' && pendingLinePayOrderNo.current) {
+        const orderNo = pendingLinePayOrderNo.current;
+        pendingLinePayOrderNo.current = null;
+        frameWindow?.postMessage({ type: 'OMG_LINEPAY_START', orderNo }, APP_ORIGIN);
+      }
+    }} />
     <nav className={styles.bottomNav} aria-label="主要導覽">
       <button type="button" onClick={() => openService('home')}><span>⌂</span><small>今日</small></button>
       <button type="button" onClick={() => openService('menu')}><span>✦</span><small>點餐</small></button>
