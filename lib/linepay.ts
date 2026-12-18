@@ -228,9 +228,85 @@ export async function completeLinePayRefund(order: FirebaseOrder, transactionId?
 const REFUND_RETRY_DELAY_MS = 5 * 60 * 1000;
 
 export class OrderCancellationError extends Error {
-  constructor(message: string, readonly statusCode: number) {
+  readonly code?: string;
+  readonly orderNo?: string;
+  constructor(message: string, readonly statusCode: number, detail?: { code?: string; orderNo?: string }) {
     super(message);
     this.name = 'OrderCancellationError';
+    this.code = detail?.code;
+    this.orderNo = detail?.orderNo;
+  }
+}
+
+/**
+ * 退款錯誤紀錄（2026-12-18）：POS 同意取消後退款失敗的提示消失太快，
+ * 把錯誤碼＋訊息＋時間留在取消申請上，POS 可持續顯示、事後可查。
+ * 只記錯誤碼/訊息/時間與訂單編號，絕不記 secret/token/客人個資；
+ * 訊息先遮蔽疑似憑證字串並截斷，避免上游錯誤夾帶敏感值。
+ */
+export type RefundErrorRecord = { code: string; message: string; at: string };
+
+export function sanitizeRefundErrorMessage(message: string) {
+  return message
+    .replace(/(bearer\s+)[^\s]+/gi, '$1[redacted]')
+    .replace(/((?:secret|token|authorization|api[_-]?key)\s*[:=]\s*)[^\s,;]+/gi, '$1[redacted]')
+    .slice(0, 300);
+}
+
+export function refundErrorRecord(error: unknown, fallbackCode = 'refund_failed'): RefundErrorRecord {
+  const raw = error instanceof Error ? error.message : 'LINE Pay 自動退款失敗';
+  // callLinePay 錯誤格式「訊息 (1106)」或「訊息 (HTTP 500)」，取尾端括號為錯誤碼。
+  const matched = raw.match(/\((\d{3,}|HTTP \d{3})\)\s*$/);
+  const code = (error instanceof OrderCancellationError && error.code) || matched?.[1] || fallbackCode;
+  return { code, message: sanitizeRefundErrorMessage(raw), at: new Date().toISOString() };
+}
+
+/** 直接取消（無 requestId）時，找這筆訂單對應的 pending 取消申請。 */
+async function findPendingCancelRequestId(order: FirebaseOrder): Promise<string | null> {
+  const snapshot = await adminDatabaseRef('pos/cancelRequests').get();
+  const all = (snapshot.val() || {}) as Record<string, Record<string, unknown>>;
+  const matches = Object.entries(all).filter(([, request]) => {
+    if (!request || typeof request !== 'object') return false;
+    const status = String(request.status || 'pending').trim().toLowerCase();
+    if (!['', 'pending', 'waiting', 'requested'].includes(status)) return false;
+    const requestOrderId = [request.orderId, request.order_id, request.orderKey]
+      .find((v) => typeof v === 'string' && v.trim()) as string | undefined;
+    return requestOrderId === order.key
+      || (request.orderNo != null && String(request.orderNo) === String(order.orderNo ?? ''));
+  });
+  matches.sort((a, b) => Number(b[1].createdAt || 0) - Number(a[1].createdAt || 0));
+  return matches[0]?.[0] || null;
+}
+
+async function writeCancelRequestRefundError(
+  order: FirebaseOrder, cancelRequestId: string | undefined, record: RefundErrorRecord | null,
+) {
+  try {
+    const requestId = cancelRequestId || await findPendingCancelRequestId(order);
+    if (!requestId || !/^[A-Za-z0-9_-]{1,128}$/.test(requestId)) return;
+    // transaction append 歷史，避免併發覆寫；成功清最新 refundError 但保留
+    // refundErrorHistory 供 POS 設定/錯誤紀錄頁查詢（保留最近 20 筆）。
+    await adminDatabaseRef(`pos/cancelRequests/${requestId}`).transaction((current) => {
+      if (!current || typeof current !== 'object') return current;
+      const history = Array.isArray(current.refundErrorHistory) ? current.refundErrorHistory : [];
+      return {
+        ...current,
+        refundError: record,
+        refundErrorCode: record?.code ?? null,
+        refundErrorMessage: record?.message ?? null,
+        refundErrorAt: record?.at ?? null,
+        refundErrorHistory: record
+          ? [...history, { ...record, orderNo: String(order.orderNo ?? '') }].slice(-20)
+          : history,
+      };
+    });
+  } catch (writeError) {
+    // 紀錄寫入失敗不能蓋掉原本的退款結果；只留錯誤碼與訂單編號。
+    console.error('[linepay-refund] 取消申請 refundError 寫入失敗', {
+      orderNo: String(order.orderNo ?? ''),
+      code: record?.code ?? 'clear_refund_error',
+      message: sanitizeRefundErrorMessage(writeError instanceof Error ? writeError.message : 'unknown'),
+    });
   }
 }
 
@@ -442,7 +518,7 @@ export async function rejectOrderByStaff(orderNo: string, orderId: string | unde
  */
 const STAFF_CANCELLABLE_STATUSES = new Set(['', 'waiting', 'pending', 'waiting_accept', 'accepted', 'preparing', '等待接單', '等待店家接單', '已接單', '製作中']);
 
-async function refundThenCancelOrder(order: FirebaseOrder, operator: string, reason: string) {
+async function refundThenCancelOrder(order: FirebaseOrder, operator: string, reason: string, cancelRequestId?: string) {
   const status = String(order.status || '').trim();
   if (status === 'ready' || status === '可取餐') {
     throw new OrderCancellationError('這筆訂單已可取餐，不能同意取消申請；取消申請先保留，請按「拒絕申請」回覆客人', 409);
@@ -460,17 +536,30 @@ async function refundThenCancelOrder(order: FirebaseOrder, operator: string, rea
     try {
       const refundResult = await completeLinePayRefund(order);
       if (refundResult.pending) {
-        throw new OrderCancellationError('LINE Pay 退款處理中，訂單尚未取消；取消申請先保留，請稍後再按同意確認結果', 409);
+        const message = 'LINE Pay 退款處理中，訂單尚未取消；取消申請先保留，請稍後再按同意確認結果';
+        await writeCancelRequestRefundError(order, cancelRequestId, {
+          code: 'refund_pending', message, at: new Date().toISOString(),
+        });
+        throw new OrderCancellationError(message, 409, { code: 'refund_pending', orderNo: String(order.orderNo ?? '') });
       }
       refunded = refundResult.refunded;
     } catch (error) {
       if (error instanceof OrderCancellationError) throw error;
-      const message = error instanceof Error ? error.message : 'LINE Pay 自動退款失敗';
+      const record = refundErrorRecord(error);
+      const message = record.message;
+      // 只記錯誤碼＋訂單編號＋訊息，不記 secret/token/個資。
+      console.error('[linepay-refund] 自動退款失敗', {
+        orderNo: String(order.orderNo ?? ''), code: record.code, message,
+      });
       await updateOrder(order, {
         paymentStatus: 'refund_failed', refundStatus: 'failed',
-        refundError: message, refundFailedAt: new Date().toISOString(), refundAttemptStartedAt: null,
+        refundError: message, refundFailedAt: record.at, refundAttemptStartedAt: null,
       }).catch(() => undefined);
-      throw new OrderCancellationError(`LINE Pay 自動退款失敗，訂單尚未取消，取消申請先保留：${message}`, 502);
+      await writeCancelRequestRefundError(order, cancelRequestId, record);
+      throw new OrderCancellationError(
+        `LINE Pay 自動退款失敗，訂單尚未取消，取消申請先保留：${message}`, 502,
+        { code: record.code, orderNo: String(order.orderNo ?? '') },
+      );
     }
   }
   // 退款成功（或未付款）才取消；transaction 重驗狀態，避免退款期間訂單被完成。
@@ -496,6 +585,8 @@ async function refundThenCancelOrder(order: FirebaseOrder, operator: string, rea
       ? '退款已完成，但訂單狀態已變更，請重新整理確認後再處理取消申請'
       : '訂單狀態更新失敗，取消申請先保留，請稍後再試', 409);
   }
+  // 退款＋取消成功：清掉取消申請上先前失敗留下的 refundError。
+  await writeCancelRequestRefundError(order, cancelRequestId, null);
   let pointsReversalPending = false;
   try { await reverseOrderPoints(String(order.orderNo ?? ''), order.key); }
   catch (error) { pointsReversalPending = true; console.error('同意取消後點數回收失敗:', error); }
@@ -524,12 +615,13 @@ export async function approveCancelRequestByStaff(requestId: string, operator: s
   const alreadyCancelled = ['cancelled', '已取消'].includes(String(order.status || '').trim());
   const result = alreadyCancelled
     ? { refunded: isOrderRefunded(order), pointsReversalPending: false }
-    : await refundThenCancelOrder(order, operator, '客人申請取消，門市同意');
+    : await refundThenCancelOrder(order, operator, '客人申請取消，門市同意', requestId);
   const now = Date.now();
   await requestRef.update({
     status: 'approved', handledAt: now, handledBy: operator || 'POS',
     decidedAt: now, decidedBy: operator || 'POS',
     refunded: result.refunded, refundError: null,
+    refundErrorCode: null, refundErrorMessage: null, refundErrorAt: null,
   });
   await adminDatabaseRef(`pos/cancelRequestClaims/${order.key}`).update({
     status: 'approved', updatedAt: now,
