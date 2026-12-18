@@ -46,9 +46,14 @@ export function getLinePayConfig(): LinePayConfig {
 }
 
 export function getPublicSiteUrl() {
+  // confirm/cancel 回跳網域：優先 NEXT_PUBLIC_SITE_URL（正式站應指向正式網域，
+  // 只查名稱不看值）；production 未設定時用已知正式網域，不用部署專屬
+  // VERCEL_URL，避免 LINE Pay 回跳落到受保護/臨時網址。Preview 未設定才用分支網域。
   const configured = process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, '');
   if (configured) return configured;
-  if (process.env.VERCEL_URL) return `https://${process.env.VERCEL_URL}`;
+  if (process.env.VERCEL_ENV === 'production') return 'https://omg-gelato-omg-liff.vercel.app';
+  const previewHost = process.env.VERCEL_BRANCH_URL || process.env.VERCEL_URL;
+  if (previewHost) return `https://${previewHost}`;
   return 'http://localhost:3000';
 }
 

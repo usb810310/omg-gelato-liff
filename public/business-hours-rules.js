@@ -136,7 +136,9 @@
       parsed = new Date(Date.UTC(actualYear, actualMonth - 1, actualDay, 12));
       key = dateKeyFromParts(actualYear, actualMonth, actualDay);
     }
-    if (key < todayKey) return null;
+    const yesterday = new Date(Date.UTC(nowParts.year, nowParts.month - 1, nowParts.day - 1, 12));
+    const yesterdayKey = dateKeyFromParts(yesterday.getUTCFullYear(), yesterday.getUTCMonth() + 1, yesterday.getUTCDate());
+    if (key < yesterdayKey) return null; // 保留昨日供店休隔天判定
     return key;
   }
 

@@ -14,7 +14,7 @@
     }
   </script>
   <link rel="preload" as="image" href="https://omg-gelato79.pages.dev/logo1.png" />
-  <script src="/business-hours-rules.js?v=20261216-3"></script>
+  <script src="/business-hours-rules.js?v=20261218-1"></script>
   <style>
     :root{--deep:#173f35;--deep2:#0f2e26;--paper:#f6f5f0;--card:#ffffff;--ink:#181512;--muted:#7a7268;--line:#e8ebe5;--terra:#d96f3d;--terra-soft:#fdf1ea;--green:#39734a;--green-soft:#eef6ec;--closed:#b3261e;--closed-soft:#fdecea;--amber:#a66f1d;--amber-soft:#fdf6e3}
     *{box-sizing:border-box} html,body{margin:0;min-height:100%;background:var(--paper);color:var(--ink)}
@@ -161,6 +161,8 @@
       }
       const todayKey = rules.getTaipeiDateKey(now);
       const tomorrowKey = rules.getTaipeiDateKey(now, 1);
+      const yesterdayKey = rules.getTaipeiDateKey(now, -1);
+      const yesterdaySched = rules.getDayHours(hours, yesterdayKey);
       const sched = rules.getDayHours(hours, todayKey);
       const tomorrowSched = rules.getDayHours(hours, tomorrowKey);
       const weekly = rules.getDayHours({ ...hours, specialDates: undefined }, todayKey);
@@ -178,32 +180,42 @@
       const forcedOpen = shopMode === 'open' && Boolean(sched.open) && !specialClosed;
       const paused = shopMode === 'closed' && Boolean(sched.open) && !specialClosed && !pastEnd;
       const tomorrowAvailable = Boolean(tomorrowSched.open) && !opts.tomorrowNotice;
+      const yesterdayWasBusinessDay = Boolean(yesterdaySched.open) && !opts.yesterdayNotice;
+      const todayIsBusinessDay = Boolean(sched.open) && !specialClosed;
+      const pausedNow = shopMode === 'off' || (shopMode === 'closed' && !pastEnd);
+      const canOrderToday = Boolean(todayIsBusinessDay && !pausedNow && !pastEnd && (withinHours || forcedOpen || yesterdayWasBusinessDay));
+      const canOrderTomorrow = Boolean(todayIsBusinessDay && tomorrowAvailable && !pausedNow && (nowMinutes >= startMin || yesterdayWasBusinessDay || shopMode === 'open'));
+      const preorder = { canOrderToday, canOrderTomorrow, yesterdayWasBusinessDay, todayIsBusinessDay, tomorrowIsBusinessDay: tomorrowAvailable };
       const reason = String(sched.reason || (announcedClosed ? (opts.todayNotice.content || opts.todayNotice.title || '') : '') || '').trim();
-      // 只訂今天：冰淇淋當天現做、當天公布，明日不能預訂（店主 2026-12-17）
-      const closedForToday = (title) => tomorrowAvailable
-        ? { key:'closed-for-today', title, detailLines:[`明日${tomorrowSched.start}開始營業`, '冰淇淋當天現做、當天公布，明日口味公布後才能訂購'], ctaText:'查看營業時間', ctaHref:viewHoursHref, ctaDisabled:false, isOpen:false }
-        : { key:'closed-for-today', title, detailLines:nextOpeningLines(nextOpeningInfo(hours, now, opts.announcedClosures, true)), ctaText:'查看下次營業時間', ctaHref:viewHoursHref, ctaDisabled:false, isOpen:false };
+      // 預訂邏輯（店主 2026-12-18）：店休隔天開店前不可訂今日，連續營業可訂明天
+      const closedForToday = (title) => canOrderTomorrow
+        ? { key:'closed-for-today', title, detailLines:[`明日${tomorrowSched.start}開始營業，可預訂明日取餐`], ctaText:'預訂明日取餐', ctaHref:'/liff-v2', ctaDisabled:false, isOpen:false, ...preorder }
+        : tomorrowAvailable
+          ? { key:'closed-for-today', title, detailLines:[`明日${tomorrowSched.start}開始營業`, '明日口味當天現做、當天公布'], ctaText:'查看營業時間', ctaHref:viewHoursHref, ctaDisabled:false, isOpen:false, ...preorder }
+          : { key:'closed-for-today', title, detailLines:nextOpeningLines(nextOpeningInfo(hours, now, opts.announcedClosures, true)), ctaText:'查看下次營業時間', ctaHref:viewHoursHref, ctaDisabled:false, isOpen:false, ...preorder };
       if (specialClosed) {
-        return { key:'special-closed', title:'今日臨時店休', detailLines:reason ? [reason] : [], ctaText:'查看營業時間', ctaHref:viewHoursHref, ctaDisabled:false, isOpen:false };
+        return { key:'special-closed', title:'今日臨時店休', detailLines:[...(reason ? [reason] : []), '明日口味當天現做、當天公布'], ctaText:'查看營業時間', ctaHref:viewHoursHref, ctaDisabled:false, isOpen:false, ...preorder };
       }
       if (weeklyClosed) {
-        return { key:'weekly-closed', title:'今日公休', detailLines:nextOpeningLines(nextOpeningInfo(hours, now, opts.announcedClosures, true)), ctaText:'查看下次營業時間', ctaHref:viewHoursHref, ctaDisabled:false, isOpen:false };
+        return { key:'weekly-closed', title:'今日公休', detailLines:[...nextOpeningLines(nextOpeningInfo(hours, now, opts.announcedClosures, true)), '明日口味當天現做、當天公布'], ctaText:'查看下次營業時間', ctaHref:viewHoursHref, ctaDisabled:false, isOpen:false, ...preorder };
       }
       if (paused) {
         const pauseReason = String(hours.pauseReason || '').trim();
-        return { key:'paused', title:'暫停接單中', detailLines:pauseReason ? [pauseReason] : [], ctaText:'查看營業時間', ctaHref:viewHoursHref, ctaDisabled:false, isOpen:false };
+        return { key:'paused', title:'暫停接單中', detailLines:pauseReason ? [pauseReason] : [], ctaText:'查看營業時間', ctaHref:viewHoursHref, ctaDisabled:false, isOpen:false, ...preorder };
       }
       if (shopMode === 'off' && !pastEnd) {
         // 只有店主手動暫停才寫暫停接單；臨時店休（特殊日期/公告）已在上面優先回傳
         const offReason = String(hours.pauseReason || hours.reason || '').trim();
-        return { key:'paused', title:'暫停接單中', detailLines:offReason ? [offReason] : ['目前暫停線上點餐'], ctaText:'查看營業時間', ctaHref:viewHoursHref, ctaDisabled:false, isOpen:false };
+        return { key:'paused', title:'暫停接單中', detailLines:offReason ? [offReason] : ['目前暫停線上點餐'], ctaText:'查看營業時間', ctaHref:viewHoursHref, ctaDisabled:false, isOpen:false, ...preorder };
       }
       if (earlyClose) return closedForToday('今日提前打烊');
       if (withinHours || forcedOpen) {
-        return { key:'open', title:'營業中', detailLines:[`今日 ${sched.start}–${sched.end}`], ctaText:'去點餐', ctaHref:'/liff-v2', ctaDisabled:false, isOpen:true };
+        return { key:'open', title:'營業中', detailLines:[`今日 ${sched.start}–${sched.end}${canOrderTomorrow ? '・可預訂明日取餐' : ''}`], ctaText:'去點餐', ctaHref:'/liff-v2', ctaDisabled:false, isOpen:true, ...preorder };
       }
       if (pastEnd) return closedForToday('今日已打烊');
-      return { key:'not-open-yet', title:`今日${sched.start}開始營業`, detailLines:[`可先預訂，${sched.start}後取餐`], ctaText:'預訂今日取餐', ctaHref:'/liff-v2', ctaDisabled:false, isOpen:false };
+      return canOrderToday
+        ? { key:'not-open-yet', title:`今日${sched.start}開始營業`, detailLines:[`可先預訂，${sched.start}後取餐`], ctaText:'預訂今日取餐', ctaHref:'/liff-v2', ctaDisabled:false, isOpen:false, ...preorder }
+        : { key:'not-open-yet', title:`今日${sched.start}開始營業`, detailLines:['今日口味製作中，開店後開放訂購'], ctaText:'查看營業時間', ctaHref:viewHoursHref, ctaDisabled:false, isOpen:false, ...preorder };
     }
     // 公告實際欄位只有 title/content/timestamp/active，沒有日期欄位；
     // 日期寫在文字裡（如「12月16日店休」），rules 的解析會丟掉過去日期，
@@ -302,11 +314,13 @@
       const now = new Date();
       const todayKey = rules.getTaipeiDateKey(now);
       const tomorrowKey = rules.getTaipeiDateKey(now, 1);
+      const yesterdayKey = rules.getTaipeiDateKey(now, -1);
       const liveAnnouncements = announcements.filter((item) => !isAnnouncementExpired(item, todayKey, now));
       const todayNotice = rules.findClosureAnnouncement(liveAnnouncements, [todayKey], now);
       const tomorrowNotice = rules.findClosureAnnouncement(liveAnnouncements, [tomorrowKey], now);
+      const yesterdayNotice = rules.findClosureAnnouncement(announcements, [yesterdayKey], now);
       const announcedClosures = findUpcomingClosureAnnouncements(liveAnnouncements, todayKey, now);
-      const state = computeShopState(businessHours, now, { todayNotice, tomorrowNotice, announcedClosures, viewHoursHref:'/status.html' });
+      const state = computeShopState(businessHours, now, { todayNotice, tomorrowNotice, yesterdayNotice, announcedClosures, viewHoursHref:'/status.html' });
       shopIsOpen = state.isOpen;
       status.className = `card status ${state.key === 'paused' ? 'paused' : (state.key === 'open' || state.key === 'not-open-yet') ? '' : 'closed'}`.trim();
       $('statusDate').textContent = formatToday(todayKey);

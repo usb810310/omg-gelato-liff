@@ -70,6 +70,11 @@ export type ShopStatusKind =
 export type ShopStatus = {
   isOpen: boolean;
   canOrder: boolean;
+  canOrderToday: boolean;
+  canOrderTomorrow: boolean;
+  yesterdayWasBusinessDay: boolean;
+  todayIsBusinessDay: boolean;
+  tomorrowIsBusinessDay: boolean;
   label: string;
   detail: string;
   kind: ShopStatusKind;
@@ -155,7 +160,7 @@ function parseAnnouncementDates(text: string, now: Date): string[] {
     }
     const check = new Date(Date.UTC(actualYear, month - 1, day, 12));
     if (check.getUTCFullYear() !== actualYear || check.getUTCMonth() + 1 !== month || check.getUTCDate() !== day) continue;
-    if (key < todayKey) continue;
+    if (key < addCalendarDays(todayKey, -1)) continue; // 保留昨日供店休隔天判定
     if (!tokens.some((t) => t.key === key)) tokens.push({ key, start: match.index + match[1].length, end: dateRegex.lastIndex });
   }
   if (tokens.length === 2) {
@@ -189,12 +194,42 @@ export function findClosureAnnouncement(
   return candidates[0] || null;
 }
 
-// 店主 2026-12-17 拍板：冰淇淋當天現做、當天公布，今天的口味不能訂明天，
-// 所以線上訂購只接受今日取餐（開店前可預訂今日）。明日一律不可訂，
-// 文案明說原因，不寫店休、不叫客人改選其他日期。
-export const TOMORROW_FRESH_NOTE = '冰淇淋當天現做、當天公布，明日口味公布後才能訂購';
+// 店主 2026-12-18 拍板預訂邏輯：
+// - 昨天有營業，今天開店前才可預訂今日（隔夜冰淇淋繼續賣）；
+//   昨天店休/公休，今天冰淇淋當天製作，開店前不可預訂、開店後可訂今日。
+// - 今天有營業且今日批次已存在（營業中/已打烊，或開店前但昨天有營業）
+//   才可預訂明天；今天店休/公休不可預訂明天，明天店休/公休也不可訂。
+export const TOMORROW_FRESH_NOTE = '明日口味當天現做、當天公布';
+export const TODAY_MAKING_NOTE = '今日口味製作中，開店後開放訂購';
 
 export type PickupSlotValidation = { ok: true } | { ok: false; error: string };
+
+function isBusinessDay(hours: BusinessHours, dateKey: string, now: Date, announcements?: Announcement[] | Record<string, Announcement> | null) {
+  const schedule = dayHours(hours, dateKey);
+  if ((schedule.isSpecial && schedule.open === false) || findClosureAnnouncement(announcements, dateKey, now)) return false;
+  return Boolean(schedule.open);
+}
+
+export function getPreorderEligibility(hours: BusinessHours | null, now = new Date(), announcements?: Announcement[] | Record<string, Announcement> | null) {
+  if (!hours) return { canOrderToday: false, canOrderTomorrow: false, yesterdayWasBusinessDay: false, todayIsBusinessDay: false, tomorrowIsBusinessDay: false };
+  const parts = taipeiParts(now);
+  const yesterdayKey = addCalendarDays(parts.dateKey, -1);
+  const tomorrowKey = addCalendarDays(parts.dateKey, 1);
+  const mode = hours.shopMode || (hours.shopClosed ? 'off' : 'auto');
+  const today = dayHours(hours, parts.dateKey);
+  const forcedOpenToday = mode === 'open' && !today.isSpecial && !findClosureAnnouncement(announcements, parts.dateKey, now);
+  const yesterdayWasBusinessDay = isBusinessDay(hours, yesterdayKey, now, announcements);
+  const todayIsBusinessDay = isBusinessDay(hours, parts.dateKey, now, announcements) || forcedOpenToday;
+  const tomorrowIsBusinessDay = isBusinessDay(hours, tomorrowKey, now, announcements);
+  const start0 = toMinutes(today.start || DEFAULT_HOURS.start);
+  const end0 = toMinutes(today.end || DEFAULT_HOURS.end);
+  const paused = mode === 'off' || (mode === 'closed' && parts.minutes < end0);
+  const start = toMinutes(today.start || DEFAULT_HOURS.start);
+  const end = toMinutes(today.end || DEFAULT_HOURS.end);
+  const canOrderToday = Boolean(todayIsBusinessDay && !paused && parts.minutes < end && (parts.minutes >= start || yesterdayWasBusinessDay || mode === 'open'));
+  const canOrderTomorrow = Boolean(todayIsBusinessDay && tomorrowIsBusinessDay && !paused && (parts.minutes >= start || yesterdayWasBusinessDay || mode === 'open'));
+  return { canOrderToday, canOrderTomorrow, yesterdayWasBusinessDay, todayIsBusinessDay, tomorrowIsBusinessDay };
+}
 
 export function validatePickupSlot(hours: BusinessHours | null, dateKey: string, pickupTime: string, now = new Date(), announcements?: Announcement[] | Record<string, Announcement> | null): PickupSlotValidation {
   if (!hours || typeof hours !== 'object' || !DAY_KEYS.some((key) => hours[key] && typeof hours[key] === 'object')) {
@@ -205,48 +240,45 @@ export function validatePickupSlot(hours: BusinessHours | null, dateKey: string,
   if (Number.isNaN(requestedDate.getTime()) || taipeiParts(requestedDate).dateKey !== dateKey) {
     return { ok: false, error: '取餐日期無效，請重新選擇時段。' };
   }
-
   const nowParts = taipeiParts(now);
   const tomorrowKey = addCalendarDays(nowParts.dateKey, 1);
-  if (dateKey === tomorrowKey) {
-    return { ok: false, error: `${TOMORROW_FRESH_NOTE}，目前只能訂今日取餐。` };
-  }
-  if (dateKey !== nowParts.dateKey) {
-    return { ok: false, error: '目前只能訂今日取餐，請重新選擇今日時段。' };
-  }
-
-  const isToday = true;
+  const isToday = dateKey === nowParts.dateKey;
+  const isTomorrow = dateKey === tomorrowKey;
+  if (!isToday && !isTomorrow) return { ok: false, error: '目前只能訂今日或明日取餐，請重新選擇時段。' };
   const mode = hours.shopMode || (hours.shopClosed ? 'off' : 'auto');
   const schedule = dayHours(hours, dateKey);
-  // 優先序與客人頁一致：臨時店休（特殊日期或公告）> 公休 > 暫停接單。
-  if ((schedule.isSpecial && schedule.open === false) || findClosureAnnouncement(announcements, dateKey, now)) {
-    return { ok: false, error: '今日臨時店休，無法線上訂購。' };
+  const eligibility = getPreorderEligibility(hours, now, announcements);
+  const todayScheduleForPause = dayHours(hours, nowParts.dateKey);
+  if (mode === 'off' || (mode === 'closed' && nowParts.minutes < toMinutes(todayScheduleForPause.end || DEFAULT_HOURS.end))) return { ok: false, error: '店家目前暫停接單，無法線上訂購。' };
+  if (isToday) {
+    if ((schedule.isSpecial && schedule.open === false) || findClosureAnnouncement(announcements, dateKey, now)) return { ok: false, error: '今日臨時店休，無法線上訂購。' };
+    const forcedOpenToday = mode === 'open' && !schedule.isSpecial;
+    if (!schedule.open && !forcedOpenToday) return { ok: false, error: '今日公休，無法線上訂購。' };
+    if (!eligibility.canOrderToday) {
+      const start = toMinutes(schedule.start || DEFAULT_HOURS.start);
+      if (nowParts.minutes < start && !eligibility.yesterdayWasBusinessDay) return { ok: false, error: `${TODAY_MAKING_NOTE}。` };
+      return { ok: false, error: '今日已打烊，無法訂今日取餐。' };
+    }
+  } else {
+    if (!eligibility.todayIsBusinessDay) return { ok: false, error: `${TOMORROW_FRESH_NOTE}，今天店休不能預訂明天。` };
+    if ((schedule.isSpecial && schedule.open === false) || findClosureAnnouncement(announcements, dateKey, now)) return { ok: false, error: '明日臨時店休，無法預訂明日取餐。' };
+    if (!schedule.open) return { ok: false, error: '明日公休，無法預訂明日取餐。' };
+    if (!eligibility.canOrderTomorrow) return { ok: false, error: `${TODAY_MAKING_NOTE}，開店後才能預訂。` };
   }
-  const forcedOpenToday = mode === 'open' && !schedule.isSpecial;
-  if (!schedule.open && !forcedOpenToday) return { ok: false, error: '今日公休，無法線上訂購。' };
-  if (mode === 'off' || mode === 'closed') return { ok: false, error: '店家目前暫停接單，無法線上訂購。' };
-
   const start = toMinutes(schedule.start || DEFAULT_HOURS.start);
   const end = toMinutes(schedule.end || DEFAULT_HOURS.end);
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
-    return { ok: false, error: '店家營業時段設定無效，暫時無法受理。' };
-  }
-
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return { ok: false, error: '店家營業時段設定無效，暫時無法受理。' };
   if (pickupTime === 'immediate') {
     if (!isToday) return { ok: false, error: '立即取餐只適用今天，請重新選擇時段。' };
     if (nowParts.minutes < start || nowParts.minutes >= end) return { ok: false, error: '目前不在可立即取餐時段，請選擇其他時段。' };
     return { ok: true };
   }
-
   const match = /^(\d{1,2}):(\d{2})$/.exec(pickupTime);
   if (!match) return { ok: false, error: '取餐時間格式無效，請重新選擇時段。' };
-  const hour = Number(match[1]);
-  const minute = Number(match[2]);
+  const hour = Number(match[1]); const minute = Number(match[2]);
   if (hour > 23 || minute > 59) return { ok: false, error: '取餐時間格式無效，請重新選擇時段。' };
   const slotMinutes = hour * 60 + minute;
-  if (slotMinutes < start || slotMinutes > end || (slotMinutes - start) % 30 !== 0) {
-    return { ok: false, error: '所選取餐時段不在店家營業時間內，請重新選擇。' };
-  }
+  if (slotMinutes < start || slotMinutes > end || (slotMinutes - start) % 30 !== 0) return { ok: false, error: '所選取餐時段不在店家營業時間內，請重新選擇。' };
   if (isToday && slotMinutes <= nowParts.minutes) return { ok: false, error: '所選取餐時段已過，請重新選擇。' };
   return { ok: true };
 }
@@ -297,7 +329,7 @@ function nextOpeningDetail(hours: BusinessHours, todayKey: string) {
 export function getShopStatus(hours: BusinessHours | null, now = new Date(), announcements?: Announcement[] | Record<string, Announcement> | null): ShopStatus {
   if (!hours) {
     return {
-      isOpen: false, canOrder: false, kind: 'unknown',
+      isOpen: false, canOrder: false, canOrderToday: false, canOrderTomorrow: false, yesterdayWasBusinessDay: false, todayIsBusinessDay: false, tomorrowIsBusinessDay: false, kind: 'unknown',
       label: '營業資訊待同步', detail: '目前無法確認店家最新營業設定。',
       ctaLabel: '查看營業時間',
     };
@@ -313,16 +345,11 @@ export function getShopStatus(hours: BusinessHours | null, now = new Date(), ann
   const tomorrowSpecialClosed = tomorrow.isSpecial && tomorrow.open === false;
   const isOpen = !todaySpecialClosed && isOpenNow(today, todayParts.minutes);
 
-  const todayCanOrder = todaySpecialClosed || mode === 'off' || mode === 'closed'
-    ? false
-    : today.isSpecial
-      ? Boolean(today.open && todayParts.minutes < toMinutes(today.end || DEFAULT_HOURS.end))
-      : mode === 'open' || Boolean(today.open && todayParts.minutes < toMinutes(today.end || DEFAULT_HOURS.end));
-  // 只訂今天：明日口味當天現做公布，打烊／店休後不能預訂明日。
-  const canOrder = todayCanOrder;
+  const eligibility = getPreorderEligibility(hours, now, announcements);
+  const canOrder = eligibility.canOrderToday || eligibility.canOrderTomorrow;
 
   const base = {
-    isOpen, canOrder,
+    isOpen, canOrder, ...eligibility,
     todayIsSpecialClosed: todaySpecialClosed,
     tomorrowIsSpecialClosed: tomorrowSpecialClosed,
   };
@@ -344,7 +371,7 @@ export function getShopStatus(hours: BusinessHours | null, now = new Date(), ann
     const next = nextOpeningDetail(hours, todayParts.dateKey);
     return {
       ...base, kind: 'special-closed', label: '今日臨時店休',
-      detail: reason ? `${reason}；${next}` : next,
+      detail: `${reason ? `${reason}；` : ''}${next}；${TOMORROW_FRESH_NOTE}`,
       ctaLabel: '查看營業時間',
     };
   }
@@ -353,7 +380,7 @@ export function getShopStatus(hours: BusinessHours | null, now = new Date(), ann
   if (!todayScheduleOpen) {
     return {
       ...base, kind: 'regular-closed', label: '今日公休',
-      detail: nextOpeningDetail(hours, todayParts.dateKey),
+      detail: `${nextOpeningDetail(hours, todayParts.dateKey)}；${TOMORROW_FRESH_NOTE}`,
       ctaLabel: '查看下次營業時間',
     };
   }
@@ -374,7 +401,7 @@ export function getShopStatus(hours: BusinessHours | null, now = new Date(), ann
   if (todayParts.minutes >= startMinutes && todayParts.minutes < endMinutes) {
     return {
       ...base, kind: 'open', label: '營業中',
-      detail: reason ? `${todayRange}；${reason}` : todayRange,
+      detail: `${todayRange}${eligibility.canOrderTomorrow ? '；可預訂明日取餐' : ''}${reason ? `；${reason}` : ''}`,
       ctaLabel: '去點餐',
     };
   }
@@ -384,12 +411,21 @@ export function getShopStatus(hours: BusinessHours | null, now = new Date(), ann
   if (todayParts.minutes < startMinutes) {
     return {
       ...base, kind: 'before-open', label: `今日 ${todayStart} 開始營業`,
-      detail: reason ? `可先預訂，開店後取餐；${reason}` : '可先預訂，開店後取餐',
-      ctaLabel: '預訂今日取餐',
+      detail: eligibility.canOrderToday
+        ? (reason ? `可先預訂，開店後取餐；${reason}` : '可先預訂，開店後取餐')
+        : TODAY_MAKING_NOTE,
+      ctaLabel: eligibility.canOrderToday ? '預訂今日取餐' : '查看營業時間',
     };
   }
 
   // 6) 今日已打烊：明日口味當天現做公布，不能預訂明日，明說原因。
+  if (tomorrow.open && eligibility.canOrderTomorrow) {
+    return {
+      ...base, kind: 'after-close', label: '今日已打烊',
+      detail: `明日 ${formatTime(tomorrow.start, DEFAULT_HOURS.start)} 開始營業，可預訂明日取餐`,
+      ctaLabel: '預訂明日取餐',
+    };
+  }
   if (tomorrow.open) {
     return {
       ...base, kind: 'after-close', label: '今日已打烊',
