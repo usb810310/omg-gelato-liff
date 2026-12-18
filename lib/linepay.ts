@@ -176,7 +176,13 @@ export async function completeLinePayRefund(order: FirebaseOrder, transactionId?
   const claim = await orderRef.transaction((current) => {
     alreadyRefunded = false;
     anotherRefundIsInProgress = false;
-    if (!current) return;
+    // RTDB transaction 首次 callback 可能拿到本機 cache 的 null（節點其實存在，
+    // serverless 無 cache 時尤其如此）：回傳 null 讓 SDK 以 server 最新值重跑；
+    // 回傳 undefined 會直接 abort，LINE Pay 退款 API 永遠不會被呼叫
+    // （2026-12-18 取餐號 911 兩次同意都卡在「退款狀態更新失敗」、未退刷的根因；
+    // POS claimCancelRequest 早已註記同一坑）。真的不存在時會 commit null，
+    // 由下方 snapshot 判讀，不會誤呼叫退款。
+    if (current === null || current === undefined) return null;
     const latest = current as FirebaseOrder;
     if (isOrderRefunded(latest)) {
       alreadyRefunded = true;
@@ -197,9 +203,37 @@ export async function completeLinePayRefund(order: FirebaseOrder, transactionId?
       refundError: null,
     };
   });
-  if (alreadyRefunded) return { refunded: true, pending: false };
+  const claimSnapshot = claim.snapshot.val() as FirebaseOrder | null;
+  if (!claimSnapshot) {
+    throw new Error('找不到這筆訂單，無法退款，請重新整理確認訂單是否已被清除');
+  }
+  if (alreadyRefunded || isOrderRefunded(claimSnapshot)) {
+    // 已退款（或先前退款成功但狀態只寫一半）：不重複呼叫 LINE Pay，
+    // 只冪等補寫完整退款狀態，補寫失敗就丟錯讓店員再按同意補寫。
+    if (String(claimSnapshot.paymentStatus || '').toLowerCase() !== 'refunded'
+      || String(claimSnapshot.refundStatus || '').toLowerCase() !== 'refunded'
+      || claimSnapshot.refunded !== true) {
+      const repairedAt = new Date().toISOString();
+      await updateOrder({ ...claimSnapshot, key: order.key }, {
+        payment: '已退款',
+        paymentStatus: 'refunded',
+        refundStatus: 'refunded',
+        refunded: true,
+        refundedAt: claimSnapshot.refundedAt || repairedAt,
+        refundCompletedAt: claimSnapshot.refundCompletedAt || repairedAt,
+        paymentRefundedAt: claimSnapshot.paymentRefundedAt || repairedAt,
+        refundAttemptStartedAt: null,
+        refundError: null,
+      });
+    }
+    return { refunded: true, pending: false };
+  }
   if (!claim.committed) {
-    if (anotherRefundIsInProgress) return { refunded: false, pending: true };
+    const snapshotAttemptAt = Number(claimSnapshot.refundAttemptStartedAt || 0);
+    const pendingBySnapshot = String(claimSnapshot.refundStatus || '').toLowerCase() === 'pending'
+      && snapshotAttemptAt > 0 && snapshotAttemptAt !== attemptStartedAt
+      && attemptStartedAt - snapshotAttemptAt < REFUND_RETRY_DELAY_MS;
+    if (anotherRefundIsInProgress || pendingBySnapshot) return { refunded: false, pending: true };
     throw new Error('退款狀態更新失敗，請稍後重試');
   }
   const claimedOrder = { ...refundOrder, ...(claim.snapshot.val() || {}), key: order.key } as FirebaseOrder;
@@ -209,19 +243,39 @@ export async function completeLinePayRefund(order: FirebaseOrder, transactionId?
     // LINE Pay code 1165 means this transaction has already been refunded.
     if (!(error instanceof Error) || !error.message.includes('(1165)')) throw error;
   }
+  // 到這裡 LINE Pay 已退款（或 1165 已退款）：狀態寫入失敗不能假裝退款失敗，
+  // 先自動重試補寫；仍失敗就回明確訊息，店員再按同意時會走 1165／已退款
+  // 補寫路徑，不會重複退款。
   const now = new Date().toISOString();
-  await updateOrder(claimedOrder, {
-    linePayTransactionId: claimedOrder.linePayTransactionId || null,
-    payment: '已退款',
-    paymentStatus: 'refunded',
-    refundStatus: 'refunded',
-    refunded: true,
-    refundedAt: now,
-    refundCompletedAt: now,
-    paymentRefundedAt: now,
-    refundAttemptStartedAt: null,
-    refundError: null,
-  });
+  let statusWriteError: unknown = null;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      await updateOrder(claimedOrder, {
+        linePayTransactionId: claimedOrder.linePayTransactionId || null,
+        payment: '已退款',
+        paymentStatus: 'refunded',
+        refundStatus: 'refunded',
+        refunded: true,
+        refundedAt: now,
+        refundCompletedAt: now,
+        paymentRefundedAt: now,
+        refundAttemptStartedAt: null,
+        refundError: null,
+      });
+      statusWriteError = null;
+      break;
+    } catch (error) {
+      statusWriteError = error;
+      if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 300 * attempt));
+    }
+  }
+  if (statusWriteError) {
+    console.error('[linepay-refund] LINE Pay 已退款但訂單狀態補寫失敗', {
+      orderNo: String(order.orderNo ?? ''),
+      message: sanitizeRefundErrorMessage(statusWriteError instanceof Error ? statusWriteError.message : 'unknown'),
+    });
+    throw new Error('LINE Pay 已退款，但訂單退款狀態更新失敗；請稍後再按同意補寫狀態（不會重複退款）');
+  }
   return { refunded: true, pending: false };
 }
 
@@ -386,8 +440,10 @@ export async function cancelWaitingOrder(orderNo: string, orderId: string | unde
   const result = await orderRef.transaction((current) => {
     isPaid = false;
     paymentProcessingAtCancellation = false;
-    const latest = current as FirebaseOrder | null;
-    if (!latest || latest.userId !== userId || String(latest.orderNo) !== orderNo) return;
+    // 首次 callback 的 cache null 回傳 null 讓 SDK 以 server 值重跑，勿 abort。
+    if (current === null || current === undefined) return null;
+    const latest = current as FirebaseOrder;
+    if (latest.userId !== userId || String(latest.orderNo) !== orderNo) return;
     const latestStatus = String(latest.status || '').trim();
     if (isOrderTerminal(latest) || !['', 'waiting', 'pending', 'waiting_accept', '等待接單', '等待店家接單'].includes(latestStatus)) return;
     const latestPaymentStatus = getPaymentDisplayStatus(latest);
@@ -408,6 +464,7 @@ export async function cancelWaitingOrder(orderNo: string, orderId: string | unde
       pointsReversalError: null,
     };
   });
+  if (!result.snapshot.val()) throw new OrderCancellationError('找不到這筆訂單', 404);
   if (!result.committed) {
     if (paymentProcessingAtCancellation) throw new OrderCancellationError('此訂單付款處理中，請洽客服人員協助取消', 409);
     throw new OrderCancellationError('訂單狀態已更新，請重新整理後確認；如店家已接單，請洽客服人員', 409);
@@ -474,8 +531,12 @@ export async function rejectOrderByStaff(orderNo: string, orderId: string | unde
   let processingPayment = false;
   const orderRef = adminDatabaseRef(`orders/${order.key}`);
   const transition = await orderRef.transaction((current) => {
-    const latest = current as FirebaseOrder | null;
-    if (!latest || String(latest.orderNo) !== String(orderNo) || isOrderTerminal(latest)) return;
+    isPaid = false;
+    processingPayment = false;
+    // 首次 callback 的 cache null 回傳 null 讓 SDK 以 server 值重跑，勿 abort。
+    if (current === null || current === undefined) return null;
+    const latest = current as FirebaseOrder;
+    if (String(latest.orderNo) !== String(orderNo) || isOrderTerminal(latest)) return;
     const status = String(latest.status || '').trim();
     if (!['', 'waiting', 'pending', 'waiting_accept', '等待接單', '等待店家接單'].includes(status)) return;
     if (getPaymentDisplayStatus(latest) === '付款處理中') { processingPayment = true; return; }
@@ -490,6 +551,7 @@ export async function rejectOrderByStaff(orderNo: string, orderId: string | unde
       pointsReversalStatus: 'pending', pointsReversalError: null,
     };
   });
+  if (!transition.snapshot.val()) throw new OrderCancellationError('找不到這筆訂單', 404);
   if (!transition.committed) {
     if (processingPayment) throw new OrderCancellationError('此訂單付款處理中，請稍後再拒單', 409);
     throw new OrderCancellationError('訂單狀態已變更，請重新整理後確認', 409);
@@ -551,13 +613,19 @@ async function refundThenCancelOrder(order: FirebaseOrder, operator: string, rea
       console.error('[linepay-refund] 自動退款失敗', {
         orderNo: String(order.orderNo ?? ''), code: record.code, message,
       });
+      // LINE Pay 已退款、只是狀態補寫失敗：不能標 refund_failed 誤導店員以為沒退，
+      // 保留 refund_pending＋failed 讓再按同意立即走 1165／已退款補寫（不重複退）。
+      const refundDoneStatusPending = message.startsWith('LINE Pay 已退款');
       await updateOrder(order, {
-        paymentStatus: 'refund_failed', refundStatus: 'failed',
+        paymentStatus: refundDoneStatusPending ? 'refund_pending' : 'refund_failed',
+        refundStatus: 'failed',
         refundError: message, refundFailedAt: record.at, refundAttemptStartedAt: null,
       }).catch(() => undefined);
       await writeCancelRequestRefundError(order, cancelRequestId, record);
       throw new OrderCancellationError(
-        `LINE Pay 自動退款失敗，訂單尚未取消，取消申請先保留：${message}`, 502,
+        refundDoneStatusPending
+          ? `${message}，訂單尚未取消，取消申請先保留`
+          : `LINE Pay 自動退款失敗，訂單尚未取消，取消申請先保留：${message}`, 502,
         { code: record.code, orderNo: String(order.orderNo ?? '') },
       );
     }
@@ -567,7 +635,9 @@ async function refundThenCancelOrder(order: FirebaseOrder, operator: string, rea
   let stateChanged = false;
   const transition = await adminDatabaseRef(`orders/${order.key}`).transaction((current) => {
     stateChanged = false;
-    if (!current) return;
+    // 首次 callback 的 cache null 回傳 null 讓 SDK 以 server 值重跑，勿 abort；
+    // 否則退款成功後取消這步會同樣卡死（911 根因的同型坑）。
+    if (current === null || current === undefined) return null;
     const latest = current as FirebaseOrder;
     const latestStatus = String(latest.status || '').trim();
     if (latestStatus === 'cancelled' || latestStatus === '已取消') return latest;
@@ -580,6 +650,9 @@ async function refundThenCancelOrder(order: FirebaseOrder, operator: string, rea
       pointsReversalStatus: 'pending', pointsReversalError: null,
     };
   });
+  if (!transition.snapshot.val()) {
+    throw new OrderCancellationError('退款已完成，但訂單已不存在，請重新整理確認後再處理取消申請', 409);
+  }
   if (!transition.committed) {
     throw new OrderCancellationError(stateChanged
       ? '退款已完成，但訂單狀態已變更，請重新整理確認後再處理取消申請'
