@@ -28,13 +28,13 @@
     .deco{position:absolute;right:2px;bottom:22px;width:118px;height:132px;pointer-events:none}
     .sec{display:flex;justify-content:space-between;align-items:baseline;margin:28px 0 14px}
     .sec h2{margin:0;font-size:20px;font-weight:800}.sec span{color:var(--muted);font-size:12px;letter-spacing:.18em}
-    .list{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+    .list{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;display:flex;flex-direction:column;min-height:244px}
     .row{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:18px 20px;min-height:62px}
     .row+.row{border-top:1px solid var(--line)}
     .row dt{color:var(--muted);font-size:15px;flex:none}
     .row dd{margin:0;font-size:17px;font-weight:800;text-align:right;white-space:nowrap}
     .row dd.terra{color:var(--terra)}.row dd.closed{color:var(--closed)}.row dd small{display:block;font-size:12px;font-weight:600;color:var(--muted);margin-top:2px}
-    .note{padding:16px 20px;background:#efede6;color:#4c463f;font-size:14px;line-height:1.65;min-height:58px}
+    .note{padding:16px 20px;background:#efede6;color:#4c463f;font-size:14px;line-height:1.65;min-height:58px;flex:1}
     .note::before{content:"— ";color:var(--terra);font-weight:900}
     .notice{margin-top:16px;padding:16px 18px;border:1px solid var(--line);border-radius:16px;background:#fff}
     .notice .kicker{margin:0;color:var(--terra);font-size:11px;font-weight:900;letter-spacing:.16em}
@@ -71,7 +71,7 @@
     <dl class="list" aria-live="polite">
       <div class="row"><dt>營業狀態</dt><dd class="terra" id="rowStatus">載入中…</dd></div>
       <div class="row"><dt>今日時間</dt><dd id="rowToday">—</dd></div>
-      <div class="row"><dt id="rowThirdLabel">明日營業</dt><dd id="rowThird">—</dd></div>
+      <div class="row" id="rowThirdWrap" hidden><dt id="rowThirdLabel">下次營業</dt><dd id="rowThird">—</dd></div>
       <div class="note" id="rowNote">正在確認今日營業狀態…</div>
     </dl>
 
@@ -254,19 +254,21 @@
     function setRows(pill,dot,status,statusClass,today,thirdLabel,thirdHtml,note){
       $('statusPill').textContent=pill;$('statusDot').className=`dot ${dot}`;
       const s=$('rowStatus');s.textContent=status;s.className=statusClass||'terra';
-      $('rowToday').textContent=today;$('rowThirdLabel').textContent=thirdLabel;
-      $('rowThird').innerHTML=thirdHtml;$('rowNote').textContent=note;
+      $('rowToday').textContent=today;
+      $('rowThirdWrap').hidden=!thirdLabel;
+      if(thirdLabel){$('rowThirdLabel').textContent=thirdLabel;$('rowThird').innerHTML=thirdHtml;}
+      $('rowNote').textContent=note;
     }
     function render(){
-      if(!rules){setRows('無法確認','closed','無法確認','closed','—','明日營業','—','營業資訊暫時無法載入，請稍後再查看。');$('errorText').hidden=false;$('errorText').textContent='狀態判讀模組載入失敗。';setCta({ctaText:'暫時無法確認',ctaDisabled:true});return;}
+      if(!rules){setRows('無法確認','closed','無法確認','closed','—',null,'—','營業資訊暫時無法載入，請稍後再查看。');$('errorText').hidden=false;$('errorText').textContent='狀態判讀模組載入失敗。';setCta({ctaText:'暫時無法確認',ctaDisabled:true});return;}
       const now=new Date(),todayKey=rules.getTaipeiDateKey(now),tomorrowKey=rules.getTaipeiDateKey(now,1);
       const p=rules.taipeiParts(now);
       $('heroDate').textContent=`${p.year}.${String(p.month).padStart(2,'0')}.${String(p.day).padStart(2,'0')} ${dayEn[p.dayKey]}`;
       $('errorText').hidden=!(hoursFailed||announcementsFailed);
       $('errorText').textContent=hoursFailed?'營業時間同步中斷，暫時無法確認今日狀態。請稍後再查看。':announcementsFailed?'公告同步中斷，營業時間仍依排程顯示。':'';
       const settled=(hoursLoaded||hoursFailed)&&(announcementsLoaded||announcementsFailed);
-      if(!settled){setRows('載入中…','','載入中…','terra','—','明日營業','—','正在確認今日營業狀態…');setCta(computeShopState(null,now));return;}
-      if(hoursFailed||!currentHours){setRows('無法確認','closed','無法確認','closed','—','明日營業','—','目前無法確認最新營業設定，請稍後再查看。');setCta({ctaText:'暫時無法確認',ctaDisabled:true});return;}
+      if(!settled){setRows('載入中…','','載入中…','terra','—',null,'—','正在確認今日營業狀態…');setCta(computeShopState(null,now));return;}
+      if(hoursFailed||!currentHours){setRows('無法確認','closed','無法確認','closed','—',null,'—','目前無法確認最新營業設定，請稍後再查看。');setCta({ctaText:'暫時無法確認',ctaDisabled:true});return;}
 
       const live=announcements.filter((i)=>!isAnnouncementExpired(i,todayKey,now));
       const todayNotice=rules.findClosureAnnouncement(live,[todayKey],now);
@@ -275,21 +277,26 @@
       const all=[todayNotice,tomorrowNotice,...upcoming].filter((i,idx,l)=>i&&l.findIndex((c)=>c&&c.id===i.id)===idx);
       const state=computeShopState(currentHours,now,{todayNotice,tomorrowNotice,announcedClosures:all,viewHoursHref:'/status.html'});
       const sched=rules.getDayHours(currentHours,todayKey);
-      const tSched=rules.getDayHours(currentHours,tomorrowKey);
-      const tClosed=Boolean(tomorrowNotice)&&!(tSched.isSpecial&&!tSched.open);
-      const tomorrowHtml=(tClosed||!tSched.open)
-        ? `${escapeHtml(dateLabel(tomorrowKey))}<small>${tClosed||tSched.isSpecial?'臨時店休':'公休'}</small>`
-        : `${escapeHtml(tSched.start)} – ${escapeHtml(tSched.end)}<small>${escapeHtml(dateLabel(tomorrowKey))}・口味當天公布</small>`;
       const next=nextOpeningInfo(currentHours,now,all,true);
       const nextHtml=next?`${escapeHtml(dateLabel(next.dateKey))}<small>${escapeHtml(next.start)} – ${escapeHtml(next.end)}</small>`:'尚未排定';
       const todayTime=sched.open?`${sched.start} – ${sched.end}`:'店休';
       const detail=(state.detailLines||[]).join('，');
 
-      if(state.key==='open') setRows('今日營業中','open','正常營業','terra',todayTime,'明日營業',tomorrowHtml,'今日口味依現場冰櫃供應為準，歡迎內用或線上預訂今日取餐。');
-      else if(state.key==='not-open-yet') setRows('今日尚未營業','wait',state.title,'terra',todayTime,'明日營業',tomorrowHtml,`可先預訂今日取餐，${sched.start}後取餐。今日口味依現場供應為準。`);
-      else if(state.key==='paused') setRows('暫停接單中','paused','暫停接單中','terra',todayTime,'明日營業',tomorrowHtml,detail||'目前暫停線上點餐，營業時間如上。');
-      else if(state.key==='special-closed'||state.key==='weekly-closed') setRows(state.key==='special-closed'?'今日臨時店休':'今日公休','closed',state.title,'closed','店休','下次營業',nextHtml,detail&&detail!==nextHtml?detail:'冰淇淋當天現做、當天公布，營業日公布口味後才能訂購。');
-      else setRows(state.title,'closed',state.title,'closed',todayTime,'下次營業',nextHtml,'冰淇淋當天現做、當天公布，明日口味公布後才能訂購。');
+      // 營業狀態只顯示正常營業中/已打烊，開店與打烊前半小時改即將開始營業/即將打烊（店主 2026-12-18）
+      const nowMin=p.minutes,startMin=rules.toMinutes(sched.start||'13:00'),endMin=rules.toMinutes(sched.end||'20:00');
+      if(state.key==='open'){
+        const soonClose=nowMin<endMin&&endMin-nowMin<=30;
+        const label=soonClose?'即將打烊':'正常營業中';
+        setRows(label,soonClose?'wait':'open',label,'terra',todayTime,null,'',soonClose?`今日營業到 ${sched.end}，想吃冰把握時間，線上預訂今日取餐也可以。`:'今日口味依現場冰櫃供應為準，歡迎內用或線上預訂今日取餐。');
+      }
+      else if(state.key==='not-open-yet'){
+        const soonOpen=startMin-nowMin<=30;
+        const label=soonOpen?'即將開始營業':'已打烊';
+        setRows(label,soonOpen?'wait':'closed',label,soonOpen?'terra':'closed',todayTime,null,'',`今日 ${sched.start} 開始營業，可先預訂今日取餐，${sched.start}後取餐。`);
+      }
+      else if(state.key==='paused') setRows('暫停接單中','paused','暫停接單中','terra',todayTime,null,'',detail||'目前暫停線上點餐，營業時間如上。');
+      else if(state.key==='special-closed'||state.key==='weekly-closed') setRows(state.title,'closed',state.title,'closed','店休','下次營業',nextHtml,detail&&detail!==nextHtml?detail:'冰淇淋當天現做、當天公布，營業日公布口味後才能訂購。');
+      else setRows('已打烊','closed','已打烊','closed',todayTime,'下次營業',nextHtml,'冰淇淋當天現做、當天公布，營業日公布口味後才能訂購。');
       setCta(state);
 
       const closureNotices=all.filter((i)=>i.matchedDate!==todayKey);
