@@ -40,16 +40,36 @@ const AUTO_LOGIN_ORIGINS = new Set([
   'https://omg-gelato-omg-liff.vercel.app',
   'https://omg-gelato-git-feat-liff-v2-five-tab-omg-liff.vercel.app',
 ]);
-// 克數標示（店主截圖確認）：獨享杯 100g ±／雙重奏 140g ±／分享盒 500g ±。
-const PRODUCTS = [
-  { name: 'OMG獨享杯', price: 100, grams: 100, flavorCount: 1, points: 10, allowDuplicate: false, desc: '任選 1 種口味', note: '', label: '經典', image: PRODUCT_SOLO },
-  { name: 'OMG雙重奏', price: 120, grams: 140, flavorCount: 2, points: 12, allowDuplicate: true, desc: '任選 2 種口味，可同口味', note: '', label: '人氣', image: PRODUCT_DUO },
-  { name: 'OMG分享盒', price: 420, grams: 500, flavorCount: 3, points: 0, allowDuplicate: false, desc: '任選 3 種口味', note: '大容量分享最划算', label: '超值', image: PRODUCT_SHARE },
-] as const;
+// 線上商品：POS 上架（pos/products onlineEnabled && active）經後端
+// /api/products 讀取（pos 節點 staff-only，前端不直讀）；讀不到/空清單
+// fallback 現有三商品（獨享100/10點/100g經典、雙重120/12/140人氣、
+// 分享420/0/500超值）。去背圖以名稱對應，新商品無圖用預設版型不破版，
+// 標籤（onlineLabel）放卡片左上角，不燒在圖片上。
+type Product = {
+  id: string; name: string; price: number; desc: string; note: string; label: string;
+  grams: number; points: number; flavorMin: number; flavorMax: number | null; allowDuplicate: boolean;
+};
+const FALLBACK_PRODUCTS: Product[] = [
+  { id: 'fallback-solo', name: 'OMG獨享杯', price: 100, grams: 100, flavorMin: 1, flavorMax: 1, points: 10, allowDuplicate: false, desc: '任選 1 種口味', note: '', label: '經典' },
+  { id: 'fallback-duo', name: 'OMG雙重奏', price: 120, grams: 140, flavorMin: 2, flavorMax: 2, points: 12, allowDuplicate: true, desc: '任選 2 種口味，可同口味', note: '', label: '人氣' },
+  { id: 'fallback-share', name: 'OMG分享盒', price: 420, grams: 500, flavorMin: 3, flavorMax: 3, points: 0, allowDuplicate: false, desc: '任選 3 種口味', note: '大容量分享最划算', label: '超值' },
+];
+function productImage(name: string) {
+  if (name.includes('獨享')) return PRODUCT_SOLO;
+  if (name.includes('雙重')) return PRODUCT_DUO;
+  if (name.includes('分享')) return PRODUCT_SHARE;
+  return '';
+}
+function flavorNeedLabel(p: Product) {
+  if (p.flavorMax === 0) return '免選口味';
+  if (p.flavorMax === null) return `至少選 ${p.flavorMin} 種口味`;
+  if (p.flavorMin === p.flavorMax) return `選 ${p.flavorMin} 種口味`;
+  return `選 ${p.flavorMin}–${p.flavorMax} 種口味`;
+}
 
 type Tab = 'home' | 'points' | 'qr' | 'service' | 'member';
 type Flavor = { id: string; name: string; soldOut: boolean; sortOrder: number };
-type CartItem = { name: string; price: number; qty: number; flavors: string[]; points: number };
+type CartItem = { productId: string; name: string; price: number; qty: number; flavors: string[]; points: number };
 type Order = Record<string, unknown> & { id?: string; orderNo?: string; pickupNo?: string; status?: string; total?: number; payment?: string; paymentStatus?: string; paymentMethod?: string; pickupDate?: string; pickupTime?: string; items?: Array<{ name?: string; qty?: number; flavorDisplay?: string }> };
 type Points = { balance?: number; entries?: Record<string, { delta?: number; type?: string; sourceLabel?: string; createdAt?: number; orderNo?: string }>; rewardVouchers?: Record<string, { id?: string; title?: string; pointsCost?: number; status?: string; issuedAt?: number }> };
 // 舊官方集點卡轉移狀態（唯讀）：由 POS 店員核對章數後寫入，客人不能自己領點。
@@ -269,14 +289,16 @@ export default function LiffV2() {
   const [transferQrBusy, setTransferQrBusy] = useState(false);
   const [orders, setOrders] = useState<Order[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
-  const [picking, setPicking] = useState<(typeof PRODUCTS)[number] | null>(null);
+  const [products, setProducts] = useState<Product[]>(FALLBACK_PRODUCTS);
+  const [picking, setPicking] = useState<Product | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const [pickupDay, setPickupDay] = useState<PickupDay>('today');
   const [pickupSlot, setPickupSlot] = useState(''); // 'immediate' 或 'H:MM'（30 分鐘時段）
   const [customerNote, setCustomerNote] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'ONSITE_CASH' | 'LINE_PAY'>('ONSITE_CASH');
   const [linePayEnabled, setLinePayEnabled] = useState(false);
-  const [checkoutOpen, setCheckoutOpen] = useState(false); // 送出前確認視窗：選今日取餐時段，按確認才真的送出
+  const [checkoutOpen, setCheckoutOpen] = useState(false); // 結帳視窗：選取餐時段與付款方式
+  const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false); // 最後確認彈窗：按確認送出才真的下單
   const [voucherQr, setVoucherQr] = useState<{ voucherId: string; dataUrl: string; expiresAt: number } | null>(null);
   const [voucherQrBusy, setVoucherQrBusy] = useState('');
   const [qr, setQr] = useState<{ dataUrl: string; expiresAt: number; token: string } | null>(null);
@@ -342,6 +364,24 @@ export default function LiffV2() {
   }, []);
 
   const shop = useMemo(() => getShopStatus(hours, new Date(now), announcements), [hours, now, announcements]);
+  // 線上商品讀後端 API（POS 上架）；先以 fallback 三商品渲染不跳版，
+  // API 回上架清單才換上，失敗/空清單維持 fallback 照常下單。
+  useEffect(() => {
+    let stopped = false;
+    fetch('/api/products', { cache: 'no-store' }).then((r) => r.json()).then((r) => {
+      if (stopped || !Array.isArray(r?.products) || !r.products.length) return;
+      const next = (r.products as Array<Record<string, unknown>>).map((row): Product => ({
+        id: String(row.id || ''), name: String(row.name || ''), price: Number(row.price || 0),
+        desc: String(row.desc || ''), note: '', label: String(row.label || ''),
+        grams: Number(row.weightGrams || 0), points: Number(row.rewardPoints || 0),
+        flavorMin: Number(row.flavorMinSelect || 0),
+        flavorMax: row.flavorMaxSelect === null || row.flavorMaxSelect === undefined ? null : Number(row.flavorMaxSelect),
+        allowDuplicate: row.allowDuplicate === true,
+      })).filter((p) => p.id && p.name && p.price > 0);
+      if (next.length) setProducts(next);
+    }).catch(() => { /* 維持 fallback */ });
+    return () => { stopped = true; };
+  }, []);
   useEffect(() => { fetch('/api/linepay/status').then((r) => r.json()).then((r) => setLinePayEnabled(Boolean(r?.enabled))).catch(() => setLinePayEnabled(false)); }, []);
   const balance = Math.max(0, points?.balance ?? 0);
   const balanceLabel = points ? String(balance) : '—'; // 載入前不假裝 0 點
@@ -624,15 +664,16 @@ export default function LiffV2() {
     if (!picking) return;
     setPicked((prev) => {
       const count = prev.filter((f) => f === name).length;
-      if (count > 0 && (!picking.allowDuplicate || prev.length >= picking.flavorCount)) return prev.filter((f) => f !== name);
-      if (prev.length >= picking.flavorCount) return prev;
+      const max = picking.flavorMax;
+      if (count > 0 && (!picking.allowDuplicate || (max !== null && prev.length >= max))) return prev.filter((f) => f !== name);
+      if (max !== null && prev.length >= max) return prev;
       return [...prev, name];
     });
   };
 
   // 購物車可改：同品同口味（口味順序不計）合併一列；數量減到 0 即移除該列。
   const addToCart = (item: CartItem) => {
-    const key = (i: CartItem) => `${i.name}|${[...i.flavors].sort().join('/')}`;
+    const key = (i: CartItem) => `${i.productId}|${i.name}|${[...i.flavors].sort().join('/')}`;
     setCart((c) => {
       const idx = c.findIndex((i) => key(i) === key(item));
       if (idx < 0) return [...c, item];
@@ -681,12 +722,12 @@ export default function LiffV2() {
           remark: `取餐時間：${pickupLabel}（${pickupDateKey.replaceAll('-', '/')} ${pickupSlot === 'immediate' ? '立即取餐' : pickupSlot}）`,
           pickupRemark: `取餐時間：${pickupLabel}（${pickupDateKey.replaceAll('-', '/')} ${pickupSlot === 'immediate' ? '立即取餐' : pickupSlot}）`,
           customerNote: customerNote.trim().slice(0, 120),
-          items: cart.map((i) => ({ name: i.name, qty: i.qty, flavorDisplay: i.flavors.join(' + ') })),
+          items: cart.map((i) => ({ productId: i.productId, name: i.name, price: i.price, qty: i.qty, flavorDisplay: i.flavors.join(' + ') })),
         },
       });
       idempotencyRef.current = { signature: '', key: '' };
       const createdOrderNo = String(r.orderNo || '');
-      setCart([]); setCustomerNote(''); setCheckoutOpen(false); setPickupSlot('');
+      setCart([]); setCustomerNote(''); setConfirmSubmitOpen(false); setCheckoutOpen(false); setPickupSlot('');
       if (paymentMethod === 'LINE_PAY' && createdOrderNo) {
         try {
           const done = await startLinePay(createdOrderNo);
@@ -700,7 +741,7 @@ export default function LiffV2() {
       }
       showOrderSuccess(String(r.pickupNo || ''), pickupLabel, cartPoints);
       void refreshMember();
-    } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '下單失敗，購物車還在，請再按一次送出')); }
+    } catch (e) { setConfirmSubmitOpen(false); showToast(friendlyError(e instanceof Error ? e.message : '', '下單失敗，購物車還在，請再按一次送出')); }
     finally { submittingRef.current = false; setSubmitting(false); setBusy(false); }
   };
 
@@ -970,17 +1011,17 @@ export default function LiffV2() {
           )) : <p className="muted">今日口味尚未上架</p>}</div>
           <div className="sectionRow" id="omg-order"><h2>線上點餐</h2><span className="sectionNote">現場付款 / LINE Pay</span></div>
           <div className="productList">
-          {PRODUCTS.map((p) => (
-            <button key={p.name} type="button" className="card productRow productCardBtn" disabled={submitting}
+          {products.map((p) => (
+            <button key={p.id} type="button" className="card productRow productCardBtn" disabled={submitting}
               aria-label={`${p.name}，點此選口味`} onClick={() => { setPicking(p); setPicked([]); }}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <span className="cardLabel">{p.label}</span><span className="productMedia"><img className="productPhoto" src={p.image} alt={p.name} /></span>
+              {p.label ? <span className="cardLabel">{p.label}</span> : null}<span className="productMedia">{productImage(p.name) ? <img className="productPhoto" src={productImage(p.name)} alt={p.name} /> : <span className="productPlaceholder" aria-hidden="true">OMG</span>}</span>
               <span className="productBody">
                 <span className="productTop">
                   <strong className="productName">{p.name}</strong>
                   <span className="price">${p.price}</span>
                 </span>
-                <span className="muted productDesc">{p.desc}・<span className="nowrap"><strong className="grams">{p.grams}g ±</strong></span>{p.note ? `・${p.note}` : ''}{p.points > 0 ? <span className="nowrap">・回饋 {p.points} 點</span> : ''}</span>
+                <span className="muted productDesc">{p.desc || flavorNeedLabel(p)}{p.grams > 0 ? <>・<span className="nowrap"><strong className="grams">{p.grams}g ±</strong></span></> : ''}{p.note ? `・${p.note}` : ''}{p.points > 0 ? <span className="nowrap">・回饋 {p.points} 點</span> : ''}</span>
                 <span className="productFooter">
                   <span className="productHint">{p.name.includes('雙重奏') ? '立即搭配 →' : p.name.includes('分享盒') ? '組裝分享盒 →' : '選口味 →'}</span>
                 </span>
@@ -994,7 +1035,7 @@ export default function LiffV2() {
               {cart.map((i, idx) => (
                 <div key={`${i.name}-${i.flavors.join('/')}`} className="cartItem">
                   <div className="cartItemMain">
-                    <span className="cartItemName">{i.name}<span className="muted">（{i.flavors.join(' / ')}）</span></span>
+                    <span className="cartItemName">{i.name}{i.flavors.length ? <span className="muted">（{i.flavors.join(' / ')}）</span> : null}</span>
                     <strong className="amount">${i.price * i.qty}</strong>
                   </div>
                   <div className="cartItemControls">
@@ -1257,7 +1298,7 @@ export default function LiffV2() {
             <h2>確認訂單</h2>
             <div className="sheetBody">
               <div className="orderList">
-                {cart.map((i, idx) => <p key={idx} className="row"><span>{i.name}（{i.flavors.join(' / ')}）×{i.qty}</span><strong className="amount">${i.price * i.qty}</strong></p>)}
+                {cart.map((i, idx) => <p key={idx} className="row"><span>{i.name}{i.flavors.length ? `（${i.flavors.join(' / ')}）` : ''}×{i.qty}</span><strong className="amount">${i.price * i.qty}</strong></p>)}
                 <p className="row"><span className="muted">付款完成後{cartPoints > 0 ? `回饋 ${cartPoints} 點` : '集點'}</span><strong className="amount">合計 ${cartTotal}</strong></p>
               </div>
               {customerNote.trim() && <p className="muted">備註：{customerNote.trim()}</p>}
@@ -1294,10 +1335,31 @@ export default function LiffV2() {
               {(pickupLabel || selectedDayAvailable) && <p className="muted">{pickupLabel ? `已選：${pickupLabel}取餐` : '請點選上方時段，選好才能確認送出'}</p>}
             </div>
             <div className="sheetFooter">
-              <button className="btn primary big" disabled={busy || submitting || !pickupSlot} onClick={submitOrder} aria-live="polite">
+              <button className="btn primary big" disabled={busy || submitting || !pickupSlot} onClick={() => { if (!submittingRef.current) setConfirmSubmitOpen(true); }} aria-live="polite">
                 {submitting ? <><span className="spinner small" aria-hidden="true" />正在送出，請稍候，勿重新下單</>
                   : pickupSlot ? `${paymentMethod === 'LINE_PAY' ? '確認送出並用 LINE Pay 付款' : '確認送出'}・${pickupLabel}取餐・$${cartTotal}` : selectedDayAvailable ? '請先選擇取餐時間' : pickupDay === 'tomorrow' ? tomorrowUnavailableReason : todayUnavailableReason}</button>
               <button className="btn big sheetCancel" disabled={submitting} onClick={() => setCheckoutOpen(false)}>返回修改</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmSubmitOpen && cart.length > 0 && (
+        <div className="confirmWrap" onClick={() => { if (!submitting) setConfirmSubmitOpen(false); }}>
+          <div className="confirmCard" role="dialog" aria-modal="true" aria-label="確認送出訂單" onClick={(e) => e.stopPropagation()}>
+            <h2>確認送出訂單？</h2>
+            <p className="muted">按下後訂單即送出</p>
+            <div className="confirmSummary">
+              <p className="row"><span className="muted">取餐時間</span><strong>{pickupDay === 'tomorrow' ? '明天' : '今天'} {pickupDateKey.replaceAll('-', '/')} {pickupSlot === 'immediate' ? '立即取餐' : pickupSlot}</strong></p>
+              {cart.map((i, idx) => <p key={idx} className="row"><span>{i.name}{i.flavors.length ? `（${i.flavors.join(' / ')}）` : ''}×{i.qty}</span><strong className="amount">${i.price * i.qty}</strong></p>)}
+              <p className="row"><span className="muted">付款方式</span><strong>{paymentMethod === 'LINE_PAY' ? 'LINE Pay' : '現場付款'}</strong></p>
+              <p className="row confirmTotal"><span>合計</span><strong className="amount">${cartTotal}</strong></p>
+            </div>
+            <div className="confirmActions">
+              <button type="button" className="btn confirmCancel" disabled={submitting} onClick={() => setConfirmSubmitOpen(false)}>取消</button>
+              <button type="button" className="btn primary" disabled={busy || submitting} onClick={() => { if (!submittingRef.current) void submitOrder(); }} aria-live="polite">
+                {submitting ? <><span className="spinner small" aria-hidden="true" />正在送出…</> : paymentMethod === 'LINE_PAY' ? '確認送出，前往付款' : '確認送出'}
+              </button>
             </div>
           </div>
         </div>
@@ -1307,9 +1369,11 @@ export default function LiffV2() {
         <div className="sheetWrap" onClick={() => setPicking(null)}>
           <div className="sheet" role="dialog" aria-modal="true" aria-label={`選擇${picking.name}口味`} onClick={(e) => e.stopPropagation()}>
             <div className="sheetHandle" aria-hidden="true" />
-            <div className="sheetTitleRow">{/* eslint-disable-next-line @next/next/no-img-element */}<img className="sheetThumb" src={picking.image} alt={picking.name} /><div className="sheetTitleText"><h2>{picking.name}</h2><p className="muted"><strong className="grams">{picking.grams}g ±</strong>・選 {picking.flavorCount} 種口味（已選 {picked.length}）</p></div></div>
+            <div className="sheetTitleRow">{productImage(picking.name) ? /* eslint-disable-next-line @next/next/no-img-element */ <img className="sheetThumb" src={productImage(picking.name)} alt={picking.name} /> : <span className="sheetThumb productPlaceholder" aria-hidden="true">OMG</span>}<div className="sheetTitleText"><h2>{picking.name}</h2><p className="muted">{picking.grams > 0 ? <><strong className="grams">{picking.grams}g ±</strong>・</> : ''}{flavorNeedLabel(picking)}{picking.flavorMax !== 0 ? `（已選 ${picked.length}）` : ''}</p></div></div>
             <div className="sheetBody">
-              {!flavorsLoaded ? (
+              {picking.flavorMax === 0 ? (
+                <div className="sheetEmpty"><strong>{picking.desc || '免選口味'}</strong><p className="muted">按下方加入購物車。</p></div>
+              ) : !flavorsLoaded ? (
                 <div className="sheetEmpty"><strong>確認今日口味中…</strong><p className="muted">請稍候一下。</p></div>
               ) : flavors.length ? (
                 <div className="chips">{flavors.map((f) => (
@@ -1322,14 +1386,14 @@ export default function LiffV2() {
                   <p className="muted">請稍後再試，或到店詢問今日口味。</p>
                 </div>
               )}
-              {flavors.length > 0 && flavors.every((f) => f.soldOut) && (
+              {picking.flavorMax !== 0 && flavors.length > 0 && flavors.every((f) => f.soldOut) && (
                 <p className="muted sheetSoldOutNote">今日口味已全數售完，請稍後再試。</p>
               )}
             </div>
             <div className="sheetFooter">
-              <button className="btn primary big" disabled={!flavorsLoaded || !flavors.some((f) => !f.soldOut) || picked.length !== picking.flavorCount}
-                onClick={() => { addToCart({ name: picking.name, price: picking.price, qty: 1, flavors: picked, points: picking.points }); setPicking(null); }}>
-                {!flavorsLoaded ? '確認今日口味中…' : flavors.length ? `加入購物車・$${picking.price}` : '今日口味尚未上架，請稍後再試'}</button>
+              <button className="btn primary big" disabled={picking.flavorMax !== 0 && (!flavorsLoaded || !flavors.some((f) => !f.soldOut) || picked.length < picking.flavorMin || (picking.flavorMax !== null && picked.length > picking.flavorMax))}
+                onClick={() => { addToCart({ productId: picking.id, name: picking.name, price: picking.price, qty: 1, flavors: picked, points: picking.points }); setPicking(null); }}>
+                {picking.flavorMax === 0 ? `加入購物車・$${picking.price}` : !flavorsLoaded ? '確認今日口味中…' : flavors.length ? `加入購物車・$${picking.price}` : '今日口味尚未上架，請稍後再試'}</button>
               <button className="btn big sheetCancel" onClick={() => setPicking(null)}>取消</button>
             </div>
           </div>
@@ -1406,7 +1470,7 @@ html,body{background:#f6f5f0}
 .productCardBtn{width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:transform .12s ease,box-shadow .12s ease}
 .productCardBtn:active{transform:scale(.985)}
 .productCardBtn:disabled{opacity:.55;cursor:not-allowed}
-.productMedia{width:96px;flex:none;align-self:center;margin-top:14px}.cardLabel{position:absolute;left:12px;top:10px;padding:2px 8px;border-radius:999px;background:var(--forest);color:#fff;font-size:12px;font-weight:800;line-height:1.5}.rewardTag{align-self:flex-start;padding:2px 8px;border-radius:999px;background:var(--forest);color:#fff;font-size:12px;font-weight:800;line-height:1.5}.productPhoto{width:96px;height:88px;display:block;object-fit:contain;background:transparent}
+.productMedia{width:96px;flex:none;align-self:center;margin-top:14px}.cardLabel{position:absolute;left:12px;top:10px;padding:2px 8px;border-radius:999px;background:var(--forest);color:#fff;font-size:12px;font-weight:800;line-height:1.5}.rewardTag{align-self:flex-start;padding:2px 8px;border-radius:999px;background:var(--forest);color:#fff;font-size:12px;font-weight:800;line-height:1.5}.productPhoto{width:96px;height:88px;display:block;object-fit:contain;background:transparent}.productPlaceholder{width:96px;height:88px;display:flex;align-items:center;justify-content:center;font-weight:900;letter-spacing:.08em;color:var(--forest);background:transparent}.sheetThumb.productPlaceholder{width:56px;height:56px}
 .productHint{flex:none;color:#b85c2e;font-weight:700;font-size:15px;white-space:nowrap}
 .iconTile{width:52px;height:52px;border-radius:12px;background:var(--mist);display:grid;place-items:center;font-size:27px;margin-bottom:6px}
 .rewardCard{overflow:hidden}
@@ -1446,6 +1510,7 @@ button.chip{cursor:pointer}
 .confirmCard{background:#fff;border-radius:24px;padding:24px;text-align:left;max-width:340px;width:100%;box-shadow:var(--soft)}
 .confirmCard h2{margin:0 0 10px}
 .confirmCard p{margin:0}
+.confirmSummary{margin-top:16px;display:grid;gap:8px}.confirmSummary .row{margin:0}.confirmTotal{border-top:1px solid var(--mist);padding-top:10px;font-weight:800}
 .confirmActions{display:flex;gap:10px;margin-top:20px}
 .confirmActions .btn{flex:1;min-height:48px;padding:13px 12px;font-size:16px}
 .confirmCancel{background:var(--mist);color:var(--forest)}

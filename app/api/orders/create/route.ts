@@ -3,32 +3,17 @@ import { getLineMember } from '@/lib/member-points';
 import { firebaseClaim, firebaseDelete, firebaseGet, firebasePost, firebasePut, firebaseRateLimit, reservePickupCode } from '@/lib/firebase-server';
 import { validatePickupSlot, type Announcement, type BusinessHours } from '@/lib/business-hours';
 import { buildOrderCard, pushLineMessage } from '@/lib/line-notify';
+import { resolveOnlineProducts, validateFlavorCounts, validateOrderItems, type ValidatedOrderItem } from '@/lib/online-products';
 
 export const runtime = 'nodejs';
-const PRICE_TABLE: Record<string, number> = { 'OMG獨享杯': 100, 'OMG雙重奏': 120, 'OMG分享盒': 420 };
-const FLAVOR_COUNT: Record<string, number> = { 'OMG獨享杯': 1, 'OMG雙重奏': 2, 'OMG分享盒': 3 };
-// 單筆總數量上限：正常客人（含多盒分享盒）遠低於此，擋的是腳本灌單。
-const MAX_TOTAL_QTY = 30;
 function text(value: unknown, max = 500) { return typeof value === 'string' ? value.trim().slice(0, max) : ''; }
 function dateKey() { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(new Date()).replaceAll('-', ''); }
-function safeItems(value: unknown) {
-  if (!Array.isArray(value) || !value.length || value.length > 30) throw new Error('訂單品項無效');
-  const items = value.map((raw) => {
-    const item = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
-    const name = text(item.name, 40);
-    const price = PRICE_TABLE[name];
-    const qty = Number(item.qty ?? item.quantity ?? 0);
-    if (!price || !Number.isInteger(qty) || qty < 1 || qty > 20) throw new Error('訂單品項或數量無效');
-    return { name, price, qty, flavorDisplay: text(item.flavorDisplay, 240) };
-  });
-  const totalQty = items.reduce((sum, item) => sum + item.qty, 0);
-  if (totalQty > MAX_TOTAL_QTY) throw new Error(`單筆訂單最多 ${MAX_TOTAL_QTY} 份，大量訂購請直接聯絡門市`);
-  return items;
-}
-
-// 口味後端驗證：每個品項選的口味必須是今日口味、未售完，數量符合品項（獨享1/雙重2/分享3，可重複）。
+// 價格/點數/口味數量與 /api/products 共用同一份 pos/products（onlineEnabled
+// && active）；讀不到或無上架商品時 fallback 現有三商品。品項以 productId
+// 優先、名稱次之（OMG獨享杯/獨享杯視為同一商品），舊訂單/舊購物車相容。
+// 口味後端驗證：每個品項選的口味必須是今日口味、未售完（數量區間與可否重複由 validateFlavorCounts 依 catalog 驗證）。
 // 口味當天現做當天公布，不在今日清單的（含門市限定臨時口味）一律擋下。
-function validateFlavors(items: ReturnType<typeof safeItems>, todayFlavors: unknown) {
+function validateFlavors(items: ValidatedOrderItem[], todayFlavors: unknown) {
   const rows = Array.isArray(todayFlavors) ? todayFlavors : todayFlavors && typeof todayFlavors === 'object' ? Object.values(todayFlavors) : [];
   const available = new Map<string, boolean>(); // name -> soldOut
   for (const raw of rows) {
@@ -39,12 +24,9 @@ function validateFlavors(items: ReturnType<typeof safeItems>, todayFlavors: unkn
     const soldOut = row.soldOut === true || row.isSoldOut === true || row.soldout === true || row.status === 'soldOut';
     available.set(name, soldOut);
   }
-  if (!available.size) throw new Error('今日口味尚未公布，請稍後再訂購');
+  if (!available.size && items.some((item) => item.flavorMinSelect > 0)) throw new Error('今日口味尚未公布，請稍後再訂購');
   for (const item of items) {
     const picked = item.flavorDisplay.split('+').map((f) => f.trim()).filter(Boolean);
-    if (picked.length !== FLAVOR_COUNT[item.name]) {
-      throw new Error(`${item.name} 需要選 ${FLAVOR_COUNT[item.name]} 種口味，請重新選擇`);
-    }
     for (const flavor of picked) {
       if (!available.has(flavor)) throw new Error(`「${flavor}」不是今日口味，口味當天現做當天公布，請重新選擇`);
       if (available.get(flavor)) throw new Error(`「${flavor}」已售完，請改選其他口味`);
@@ -82,17 +64,23 @@ export async function POST(request: Request) {
     }
     const pickupDate = text(order.pickupDate, 10);
     const pickupTime = text(order.pickupTime, 20);
-    const [businessHours, announcements, todayFlavors] = await Promise.all([
+    const [businessHours, announcements, todayFlavors, posProducts] = await Promise.all([
       firebaseGet<BusinessHours | null>('businessHours').catch(() => null),
       firebaseGet<Record<string, Announcement> | null>('announcements').catch(() => null),
       firebaseGet<unknown>('todayFlavors').catch(() => null),
+      firebaseGet<unknown>('pos/products').catch(() => null),
     ]);
     const pickupValidation = validatePickupSlot(businessHours, pickupDate, pickupTime, new Date(), announcements);
     if (!pickupValidation.ok) {
       return NextResponse.json({ success: false, error: pickupValidation.error }, { status: 409 });
     }
-    const items = safeItems(order.items);
-    validateFlavors(items, todayFlavors);
+    const { products } = resolveOnlineProducts(posProducts);
+    const validated = validateOrderItems(order.items, products);
+    validateFlavorCounts(validated);
+    validateFlavors(validated, todayFlavors);
+    // 寫入訂單的品項只留快照欄位（productId/名稱/價格/數量/口味/回饋點數），
+    // 價格與點數皆為後端 catalog 值，POS 結帳集點可直接讀 points 快照。
+    const items = validated.map((item) => ({ productId: item.productId, name: item.name, price: item.price, qty: item.qty, points: item.points, rewardPoints: item.rewardPoints, flavorDisplay: item.flavorDisplay }));
     // 訪客限流：未登入同一來源 10 分鐘最多 5 單，擋腳本灌假單；LINE 會員不受此限。
     if (!member) {
       const forwarded = request.headers.get('x-forwarded-for') || '';
@@ -101,6 +89,7 @@ export async function POST(request: Request) {
       if (!allowed) return NextResponse.json({ success: false, error: '下單太頻繁，請稍後再試，或用 LINE 登入訂購' }, { status: 429 });
     }
     const total = items.reduce((sum, item) => sum + item.price * item.qty, 0);
+    const rewardPoints = items.reduce((sum, item) => sum + item.rewardPoints * item.qty, 0);
     // 冪等：同一購物車重送（連點/網路重試）只建一單，回傳原訂單。
     const idempotencyKey = text(body?.idempotencyKey, 80);
     const idemPath = /^[A-Za-z0-9-]{16,80}$/.test(idempotencyKey) ? `orderIdempotency/${idempotencyKey}` : '';
@@ -138,7 +127,7 @@ export async function POST(request: Request) {
       orderNo, channel: 'online', pickupNo, pickupNumber: pickupNo, pickupCode: pickupNo,
       pickupDate, pickupTime,
       userId: member?.userId || null, displayName: member?.displayName || null, pictureUrl: member?.pictureUrl || null,
-      time: new Date().toISOString(), date: new Date().toISOString().slice(0, 10), items, subtotal: total, total,
+      time: new Date().toISOString(), date: new Date().toISOString().slice(0, 10), items, subtotal: total, total, rewardPoints,
       // 付款方式依客人結帳選擇寫入（後端驗證 LINE Pay 需會員＋已啟用）
       payment: paymentMethod === 'LINE_PAY' ? '未付款' : '現場付款', paymentStatus: 'unpaid',
       paymentMethod,
