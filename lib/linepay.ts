@@ -358,6 +358,7 @@ async function writeCancelRequestRefundError(
     // 紀錄寫入失敗不能蓋掉原本的退款結果；只留錯誤碼與訂單編號。
     console.error('[linepay-refund] 取消申請 refundError 寫入失敗', {
       orderNo: String(order.orderNo ?? ''),
+      at: new Date().toISOString(),
       code: record?.code ?? 'clear_refund_error',
       message: sanitizeRefundErrorMessage(writeError instanceof Error ? writeError.message : 'unknown'),
     });
@@ -611,7 +612,7 @@ async function refundThenCancelOrder(order: FirebaseOrder, operator: string, rea
       const message = record.message;
       // 只記錯誤碼＋訂單編號＋訊息，不記 secret/token/個資。
       console.error('[linepay-refund] 自動退款失敗', {
-        orderNo: String(order.orderNo ?? ''), code: record.code, message,
+        orderNo: String(order.orderNo ?? ''), code: record.code, message, at: record.at,
       });
       // LINE Pay 已退款、只是狀態補寫失敗：不能標 refund_failed 誤導店員以為沒退，
       // 保留 refund_pending＋failed 讓再按同意立即走 1165／已退款補寫（不重複退）。
