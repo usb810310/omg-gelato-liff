@@ -2,12 +2,18 @@ import { NextResponse } from 'next/server';
 import { callLinePay, findOrderByNo, getLiffV2Url, getPublicSiteUrl, updateOrder } from '@/lib/linepay';
 import { earnOnlineOrderPointsByUserId, getLineMember } from '@/lib/member-points';
 import { getPaymentDisplayStatus, isOrderTerminal } from '@/lib/order-status';
+import { isLinePayEnvEnabled, isLinePayStoreEnabled } from '@/lib/online-payment';
 
 export const runtime = 'nodejs';
 
 export async function POST(request: Request) {
-  if (process.env.LINEPAY_ONLINE_ENABLED !== 'true') {
+  if (!isLinePayEnvEnabled()) {
     return NextResponse.json({ success: false, error: '線上 LINE Pay 暫停使用，請現場付款' }, { status: 503 });
+  }
+  // 店家線上金流開關關閉時，新付款與已建單補付都擋下（已在 LINE Pay
+  // 流程中的 confirm 回跳不受影響，照常完成或退款）。
+  if (!(await isLinePayStoreEnabled())) {
+    return NextResponse.json({ success: false, error: '線上金流目前關閉，請到店現場付款' }, { status: 503 });
   }
   try {
     const body = await request.json();
@@ -75,6 +81,22 @@ export async function POST(request: Request) {
           });
           await awardAfterPaid();
           return NextResponse.json({ success: true, alreadyConfirmed: true, orderNo: String(orderNo) });
+        }
+        if (statusCode === '0121') {
+          // 顧客取消付款或等待逾時：清掉舊交易並標付款失敗，客人下一次
+          // 點付款會建立新交易，不再永遠卡在付款處理中。
+          await updateOrder(order, {
+            payment: '付款失敗',
+            paymentStatus: 'failed',
+            linePayTransactionId: null,
+            linePayError: '顧客取消付款或付款等待逾時',
+            paymentFailedAt: new Date().toISOString(),
+          });
+          return NextResponse.json({
+            success: false,
+            paymentFailed: true,
+            error: '上一筆 LINE Pay 付款未完成（取消或逾時），請重新點付款或改現場付款。',
+          }, { status: 409 });
         }
       } catch (statusError) {
         console.error('LINE Pay 既有交易狀態查詢失敗，保留付款處理中:', statusError);

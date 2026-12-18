@@ -4,6 +4,7 @@ import { firebaseClaim, firebaseDelete, firebaseGet, firebasePost, firebasePut, 
 import { validatePickupSlot, type Announcement, type BusinessHours } from '@/lib/business-hours';
 import { buildOrderCard, pushLineMessage } from '@/lib/line-notify';
 import { resolveOnlineProducts, validateFlavorCounts, validateOrderItems, type ValidatedOrderItem } from '@/lib/online-products';
+import { isLinePayEnvEnabled, isLinePayStoreEnabled } from '@/lib/online-payment';
 
 export const runtime = 'nodejs';
 function text(value: unknown, max = 500) { return typeof value === 'string' ? value.trim().slice(0, max) : ''; }
@@ -58,8 +59,11 @@ export async function POST(request: Request) {
     const paymentMethod = text(order.paymentMethod, 30) === 'LINE_PAY' ? 'LINE_PAY' : 'ONSITE_CASH';
     if (paymentMethod === 'LINE_PAY') {
       if (!member) return NextResponse.json({ success: false, error: 'LINE Pay 需登入 LINE 後使用，或改現場付款' }, { status: 401 });
-      if (process.env.LINEPAY_ONLINE_ENABLED !== 'true' || !process.env.LINEPAY_CHANNEL_ID || !process.env.LINEPAY_CHANNEL_SECRET) {
+      if (!isLinePayEnvEnabled()) {
         return NextResponse.json({ success: false, error: 'LINE Pay 暫停使用，請改現場付款' }, { status: 503 });
+      }
+      if (!(await isLinePayStoreEnabled())) {
+        return NextResponse.json({ success: false, error: '線上金流目前關閉，請改現場付款' }, { status: 503 });
       }
     }
     const pickupDate = text(order.pickupDate, 10);
@@ -150,8 +154,8 @@ export async function POST(request: Request) {
         await pushLineMessage(member.userId, buildOrderCard({
           orderNo, pickupNo, total, items,
           title: '成功送出訂單',
-          subtitle: pickupTime ? `${pickupLabel(pickupDate, pickupTime)} 取餐` : undefined,
-          paymentHint: paymentMethod === 'LINE_PAY' ? 'LINE Pay 付款完成後集點' : '到店現場付款，付款完成後集點',
+          pickupLabel: pickupTime ? `${pickupLabel(pickupDate, pickupTime)} 取餐` : undefined,
+          paymentLabel: paymentMethod === 'LINE_PAY' ? 'LINE Pay（付款完成後集點）' : '現場付款（付款完成後集點）',
         }));
       } catch (e) { console.error('LINE 小卡推播失敗', e); }
     }
