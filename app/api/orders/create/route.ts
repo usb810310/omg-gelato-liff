@@ -5,6 +5,7 @@ import { validatePickupSlot, type Announcement, type BusinessHours } from '@/lib
 import { buildOrderCard, pushLineMessage } from '@/lib/line-notify';
 import { resolveOnlineProducts, validateFlavorCounts, validateOrderItems, type ValidatedOrderItem } from '@/lib/online-products';
 import { isLinePayEnvEnabled, isLinePayStoreEnabled } from '@/lib/online-payment';
+import { sendPosPush } from '@/lib/pos-push';
 
 export const runtime = 'nodejs';
 function text(value: unknown, max = 500) { return typeof value === 'string' ? value.trim().slice(0, max) : ''; }
@@ -148,17 +149,35 @@ export async function POST(request: Request) {
       if (idemPath) await firebaseDelete(idemPath).catch(() => null); // 建單失敗釋放冪等鍵，客人可重試
       throw createError;
     }
+    // 訂單已真的新建（冪等重送在上面就回原訂單，不會走到這裡）：
+    // 客人 LINE 小卡＋店主 POS Web Push 並行送，任一失敗都不擋訂單。
+    const notifications: Array<Promise<unknown>> = [];
     if (member?.userId) {
       // 全系統唯一一則付費推播：下單完成小卡（一單一則）。接單/可取餐/取消等狀態不推播，客人看 LIFF 或傳關鍵字（免費 Reply）。失敗不擋訂單
-      try {
-        await pushLineMessage(member.userId, buildOrderCard({
-          orderNo, pickupNo, total, items,
-          title: '成功送出訂單',
-          pickupLabel: pickupTime ? `${pickupLabel(pickupDate, pickupTime)} 取餐` : undefined,
-          paymentLabel: paymentMethod === 'LINE_PAY' ? 'LINE Pay（付款完成後集點）' : '現場付款（付款完成後集點）',
-        }));
-      } catch (e) { console.error('LINE 小卡推播失敗', e); }
+      const lineUserId = member.userId;
+      notifications.push((async () => {
+        try {
+          await pushLineMessage(lineUserId, buildOrderCard({
+            orderNo, pickupNo, total, items,
+            title: '成功送出訂單',
+            pickupLabel: pickupTime ? `${pickupLabel(pickupDate, pickupTime)} 取餐` : undefined,
+            paymentLabel: paymentMethod === 'LINE_PAY' ? 'LINE Pay（付款完成後集點）' : '現場付款（付款完成後集點）',
+          }));
+        } catch (e) { console.error('LINE 小卡推播失敗', e); }
+      })());
     }
+    // 店主 POS 手機推播（免費 Web Push，不扣 LINE 額度）；sendPosPush 永不 throw。
+    notifications.push(sendPosPush({
+      title: '新訂單',
+      body: [
+        `取餐號 ${pickupNo}`,
+        `$${total}`,
+        pickupTime ? `${pickupLabel(pickupDate, pickupTime)} 取餐` : '',
+      ].filter(Boolean).join('・'),
+      url: '/?view=orders',
+      tag: `order-${result?.name || orderNo}`,
+    }));
+    await Promise.allSettled(notifications);
     return NextResponse.json({ success: true, orderNo, pickupNo, orderId: result?.name || null, paymentMethod });
   } catch (error) {
     const message = error instanceof Error ? error.message : '建立訂單失敗';
