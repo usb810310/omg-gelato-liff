@@ -100,6 +100,12 @@ export async function POST(request: Request) {
         }
       } catch (statusError) {
         console.error('LINE Pay 既有交易狀態查詢失敗，保留付款處理中:', statusError);
+        const message = statusError instanceof Error ? statusError.message : 'LINE Pay 狀態查詢失敗';
+        return NextResponse.json({
+          success: false,
+          paymentPending: true,
+          error: `這筆訂單已有付款流程，狀態查詢失敗：${message}。請稍候重新整理訂單狀態，不要重複付款。`,
+        }, { status: 409 });
       }
       return NextResponse.json({
         success: false,
@@ -144,12 +150,40 @@ export async function POST(request: Request) {
       paymentProvider: 'LINE_PAY',
     });
 
-    const linePayResponse = await callLinePay<{ info?: { paymentUrl?: { web?: string; app?: string }; transactionId?: string | number } }>({
-      method: 'POST',
-      path: '/v4/payments/request',
-      body: requestBody,
-      timeoutMs: 15000,
-    });
+    let linePayResponse: { info?: { paymentUrl?: { web?: string; app?: string }; transactionId?: string | number } };
+    try {
+      linePayResponse = await callLinePay({
+        method: 'POST',
+        path: '/v4/payments/request',
+        body: requestBody,
+        timeoutMs: 15000,
+      });
+    } catch (requestError) {
+      const message = requestError instanceof Error ? requestError.message : 'LINE Pay 付款請求失敗';
+      const returnCode = message.match(/\((\d{4})\)\s*$/)?.[1];
+      if (returnCode) {
+        // LINE Pay 明確回拒（如 1106 標頭驗證失敗）：交易沒有建立，
+        // 把訂單改回付款失敗，客人可補付或改現場付款，不卡 processing。
+        await updateOrder(order, {
+          payment: '付款失敗',
+          paymentStatus: 'failed',
+          linePayTransactionId: null,
+          linePayError: message,
+          paymentFailedAt: new Date().toISOString(),
+        }).catch((updateError) => console.error('LINE Pay 遭拒後回復訂單狀態失敗:', updateError));
+        return NextResponse.json({
+          success: false,
+          paymentFailed: true,
+          error: `LINE Pay 拒絕付款請求：${message}。訂單未付款，可重新點付款或改現場付款。`,
+        }, { status: 502 });
+      }
+      // 網路/逾時等不確定結果：交易可能已建立，保留 processing 防重複付款。
+      return NextResponse.json({
+        success: false,
+        paymentPending: true,
+        error: `LINE Pay 付款結果不確定：${message}。請稍候重新整理訂單狀態，不要重複付款。`,
+      }, { status: 502 });
+    }
     const info = linePayResponse.info;
     const paymentUrl = info?.paymentUrl?.app || info?.paymentUrl?.web;
     if (!paymentUrl || !info?.transactionId) throw new Error('LINE Pay 未回傳付款網址或交易編號');

@@ -273,7 +273,7 @@ function db() {
 const TECHNICAL_ERROR = /SDK|FIREBASE|_JSON|PRIVATE_KEY|SERVICE_ACCOUNT|process\.env|stack|undefined|null|TypeError|ReferenceError/i;
 function friendlyError(message: unknown, fallback = '連線失敗，請稍後再試') {
   const text = typeof message === 'string' ? message : '';
-  if (!text || TECHNICAL_ERROR.test(text) || text.length > 60) {
+  if (!text || TECHNICAL_ERROR.test(text) || text.length > 160) {
     if (text) console.error('[liff-v2]', text);
     return fallback;
   }
@@ -758,7 +758,7 @@ export default function LiffV2() {
           const done = await startLinePay(createdOrderNo);
           if (!done) return; // 已跳轉付款頁
         } catch (payError) {
-          showToast('訂單已建立，LINE Pay 尚未完成，可到服務頁訂單卡再付款');
+          showToast(`訂單已建立，${payError instanceof Error && payError.message ? payError.message : 'LINE Pay 尚未完成，可到服務頁訂單卡再付款'}`);
           setTab('service');
           void refreshMember();
           return;
@@ -1230,7 +1230,7 @@ export default function LiffV2() {
               {cancelPending ? <p className="muted">取消申請已送出，等待店家核准；核准前訂單還沒有取消，結果會顯示在這張訂單卡。</p> : cancelReq ? <p className="muted">取消申請：<strong>{CANCEL_REQUEST_LABEL[cancelReq.status] || cancelReq.status}</strong>{cancelReq.decisionNote ? `・${cancelReq.decisionNote}` : ''}</p> : null}
               {!paid && o.paymentStatus !== 'processing' && o.payment !== '付款處理中' && linePayEnabled && profile
                 && ['', 'waiting', 'waiting_accept', 'pending', 'accepted', 'preparing'].includes(String(o.status || '')) && (
-                <button className="btn" disabled={busy} onClick={() => { setBusy(true); startLinePay(String(o.orderNo || '')).then((done) => { if (done) void refreshMember(); }).catch(() => showToast('LINE Pay 尚未完成，請稍後再試')).finally(() => setBusy(false)); }}>用 LINE Pay 付款</button>
+                <button className="btn" disabled={busy} onClick={() => { setBusy(true); startLinePay(String(o.orderNo || '')).then((done) => { if (done) void refreshMember(); }).catch((payError) => { showToast(payError instanceof Error && payError.message ? payError.message : 'LINE Pay 尚未完成，請稍後再試'); void refreshMember(); }).finally(() => setBusy(false)); }}>用 LINE Pay 付款</button>
               )}
               {o.paymentStatus !== 'processing' && o.payment !== '付款處理中'
                 && ['', 'waiting', 'waiting_accept', 'pending', 'accepted', 'preparing'].includes(String(o.status || ''))
