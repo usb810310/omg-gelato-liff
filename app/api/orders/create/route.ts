@@ -154,8 +154,8 @@ export async function POST(request: Request) {
         await pushLineMessage(member.userId, buildOrderCard({
           orderNo, pickupNo, total, items,
           title: '成功送出訂單',
-          subtitle: pickupTime ? `${pickupLabel(pickupDate, pickupTime)} 取餐` : undefined,
-          paymentHint: paymentMethod === 'LINE_PAY' ? 'LINE Pay 付款完成後集點' : '到店現場付款，付款完成後集點',
+          pickupLabel: pickupTime ? `${pickupLabel(pickupDate, pickupTime)} 取餐` : undefined,
+          paymentLabel: paymentMethod === 'LINE_PAY' ? 'LINE Pay（付款完成後集點）' : '現場付款（付款完成後集點）',
         }));
       } catch (e) { console.error('LINE 小卡推播失敗', e); }
     }

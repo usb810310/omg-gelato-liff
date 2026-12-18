@@ -3,7 +3,8 @@ import { NextResponse } from 'next/server';
 import { getShopStatus, TOMORROW_FRESH_NOTE, type Announcement, type BusinessHours } from '@/lib/business-hours';
 import { firebaseClaim, firebaseGet, firebasePost } from '@/lib/firebase-server';
 import { getLiffV2Url } from '@/lib/linepay';
-import { createCancelRequest, listOwnCancelRequests } from '@/lib/cancel-requests';
+import { createCancelRequest, findOwnOrders, listOwnCancelRequests } from '@/lib/cancel-requests';
+import { getPaymentDisplayStatus } from '@/lib/order-status';
 
 // LINE Messaging API webhook：關鍵字自動回覆＋取消自動申請。
 // 店主 2026-12-15 定案：客人不能直接取消。客人在 LINE 傳「取消訂單」/「取消」
@@ -67,7 +68,7 @@ function verifySignature(rawBody: string, signature: string | null, secret: stri
 }
 
 function quickReply() {
-  const labels = ['今日口味', '營業時間', '點餐', '點數', '地址', '取消結果'];
+  const labels = ['訂單狀態', '取消結果', '營業時間', '點餐', '點數', '地址'];
   return {
     items: labels.map((label) => ({
       type: 'action',
@@ -278,7 +279,7 @@ type CancelCardInput = {
   orderNo?: string;
   items?: Array<{ name?: string; qty?: number; flavorDisplay?: string }>;
   total?: number | string;
-  step: 1 | 2 | 3;
+  step?: 1 | 2 | 3;
   note?: string;
   primary: { label: string; action: Record<string, unknown> };
   secondary?: { label: string; action: Record<string, unknown> };
@@ -293,9 +294,6 @@ const STATUS_TONES = {
 
 function messageAction(label: string, text: string) {
   return { type: 'message', label, text };
-}
-function uriAction(label: string, uri: string) {
-  return { type: 'uri', label, uri };
 }
 
 function stepRow(step: 1 | 2 | 3) {
@@ -411,7 +409,7 @@ function cancelFlexCard(input: CancelCardInput): ReplyMessage {
                     ],
                   }]
                 : []),
-              stepRow(input.step),
+              ...(input.step ? [stepRow(input.step)] : []),
               ...(input.orderNo
                 ? [{ type: 'text', text: `訂單編號 ${input.orderNo}`, size: 'xxs', color: '#A79B8C', margin: 'lg', wrap: false }]
                 : []),
@@ -438,8 +436,16 @@ function cancelFlexCard(input: CancelCardInput): ReplyMessage {
   };
 }
 
-function viewOrderButton(orderNo?: string) {
-  return { label: '查看訂單', action: uriAction('查看訂單', getLiffV2Url({ tab: 'service', orderNo })) };
+// 卡片按鈕一律關鍵字（message action）：點了送出關鍵字、走免費 Reply，
+// 不用 uri 開頁（店主 2026-12-18 定案）。「訂單狀態」由下方關鍵字處理回卡。
+function viewOrderButton() {
+  return { label: '查詢訂單狀態', action: messageAction('查詢訂單狀態', '訂單狀態') };
+}
+function orderButton() {
+  return { label: '線上點餐', action: messageAction('線上點餐', '點餐') };
+}
+function pointsButton() {
+  return { label: '會員點數', action: messageAction('會員點數', '點數') };
 }
 function resultButton() {
   return { label: '查詢取消結果', action: messageAction('查詢取消結果', '取消結果') };
@@ -457,7 +463,7 @@ async function cancelKeywordCard(lineUserId: string, text: string): Promise<Repl
     description: '關鍵字只配對今天尚未付款、還沒可取餐的訂單。剛下單的話請稍等幾秒再試；已付款請到 LIFF「服務」頁點該筆訂單卡申請取消，店家同意後會退款；已可取餐請直接聯絡店家。',
     step: 1,
     primary: viewOrderButton(),
-    secondary: { label: '今日口味', action: messageAction('今日口味', '今日口味') },
+    secondary: orderButton(),
   });
   if (!lineUserId) return notFound();
   try {
@@ -482,7 +488,7 @@ async function cancelKeywordCard(lineUserId: string, text: string): Promise<Repl
         pickupNo, orderNo, items, total,
         step: 2,
         primary: resultButton(),
-        secondary: viewOrderButton(orderNo || undefined),
+        secondary: viewOrderButton(),
       });
     }
     if (result.outcome === 'not_found') return notFound();
@@ -503,10 +509,10 @@ async function cancelKeywordCard(lineUserId: string, text: string): Promise<Repl
       description: result.replyText,
       pickupNo, orderNo, items, total,
       step: 1,
-      primary: viewOrderButton(orderNo || undefined),
+      primary: viewOrderButton(),
       secondary: result.outcome === 'processing'
         ? { label: '付款確定後再申請', action: messageAction('付款確定後再申請', '取消訂單') }
-        : { label: '今日口味', action: messageAction('今日口味', '今日口味') },
+        : resultButton(),
     });
   } catch (error) {
     console.error('[line-webhook] 建立取消申請失敗', error);
@@ -552,8 +558,8 @@ async function cancelResultCard(lineUserId: string): Promise<ReplyMessage> {
         ...base, title: '店家已同意取消', statusLabel: '已取消', statusTone: 'approved',
         description: '這筆訂單已取消完成。謝謝你告訴我們，期待下次再為你挖一球。',
         step: 3, note,
-        primary: { label: '今日口味', action: messageAction('今日口味', '今日口味') },
-        secondary: viewOrderButton(base.orderNo || undefined),
+        primary: orderButton(),
+        secondary: viewOrderButton(),
       });
     }
     if (latest.status === 'rejected') {
@@ -561,8 +567,8 @@ async function cancelResultCard(lineUserId: string): Promise<ReplyMessage> {
         ...base, title: '店家未同意取消', statusLabel: '訂單保留', statusTone: 'rejected',
         description: '這筆訂單會照常保留，請依取餐號到店取餐。需要協助請直接聯絡店家。',
         step: 3, note,
-        primary: viewOrderButton(base.orderNo || undefined),
-        secondary: { label: '會員碼', action: uriAction('會員碼', getLiffV2Url({ tab: 'qr' })) },
+        primary: viewOrderButton(),
+        secondary: pointsButton(),
       });
     }
     return cancelFlexCard({
@@ -570,7 +576,7 @@ async function cancelResultCard(lineUserId: string): Promise<ReplyMessage> {
       description: '申請已送到店家，訂單還沒有取消。店家確認後，點下方按鈕查詢最新結果。',
       step: 2, note,
       primary: resultButton(),
-      secondary: viewOrderButton(base.orderNo || undefined),
+      secondary: viewOrderButton(),
     });
   } catch (error) {
     console.error('[line-webhook] 查詢取消申請結果失敗', error);
@@ -583,6 +589,66 @@ async function cancelResultCard(lineUserId: string): Promise<ReplyMessage> {
       step: 2,
       primary: resultButton(),
       secondary: viewOrderButton(),
+    });
+  }
+}
+
+const ORDER_STATUS_LABELS: Record<string, string> = {
+  '': '等待店家接單', waiting: '等待店家接單', pending: '等待店家接單',
+  waiting_accept: '等待店家接單', accepted: '已接單', preparing: '製作中',
+  ready: '可取餐', completed: '已完成', cancelled: '已取消',
+  rejected: '已拒單', voided: '已作廢',
+};
+
+// LINE 傳「訂單狀態」：Reply 同風格 Flex 卡顯示最近一筆訂單最新狀態，
+// 免費 Reply、不推播。卡片按鈕同樣是關鍵字。
+async function orderStatusCard(lineUserId: string): Promise<ReplyMessage> {
+  const none = () => cancelFlexCard({
+    eyebrow: '訂單狀態',
+    title: '目前沒有訂單',
+    statusLabel: '無訂單紀錄',
+    statusTone: 'neutral',
+    description: '這個 LINE 帳號還沒有訂單紀錄。想來一球，點下方「線上點餐」。',
+    primary: orderButton(),
+    secondary: pointsButton(),
+  });
+  if (!lineUserId) return none();
+  try {
+    const [latest] = await findOwnOrders(lineUserId);
+    if (!latest) return none();
+    const statusLabel = ORDER_STATUS_LABELS[String(latest.status || '').trim()] || String(latest.status || '處理中');
+    const paymentLabel = getPaymentDisplayStatus(latest);
+    const pickupWhen = [latest.pickupDate, latest.pickupTime === 'immediate' ? '立即取餐' : latest.pickupTime]
+      .filter(Boolean).join(' ');
+    const tone = statusLabel === '可取餐' || statusLabel === '已完成' ? 'approved'
+      : statusLabel === '已取消' || statusLabel === '已拒單' || statusLabel === '已作廢' ? 'rejected'
+      : 'pending';
+    return cancelFlexCard({
+      eyebrow: '訂單狀態',
+      title: statusLabel,
+      statusLabel,
+      statusTone: tone,
+      description: [
+        pickupWhen ? `取餐時間：${pickupWhen}` : '',
+        `付款狀態：${paymentLabel}`,
+      ].filter(Boolean).join('\n'),
+      pickupNo: String(latest.pickupNo || latest.orderNo || ''),
+      orderNo: String(latest.orderNo || ''),
+      items: latest.items,
+      total: latest.total,
+      primary: { label: '再查一次', action: messageAction('再查一次', '訂單狀態') },
+      secondary: resultButton(),
+    });
+  } catch (error) {
+    console.error('[line-webhook] 查詢訂單狀態失敗', error);
+    return cancelFlexCard({
+      eyebrow: '訂單狀態',
+      title: '暫時查不到訂單',
+      statusLabel: '請稍後再試',
+      statusTone: 'neutral',
+      description: '不好意思，現在查不到訂單狀態。請稍後再點一次查詢。',
+      primary: { label: '再查一次', action: messageAction('再查一次', '訂單狀態') },
+      secondary: pointsButton(),
     });
   }
 }
@@ -641,6 +707,11 @@ export async function POST(request: Request) {
     const text = (event.message.text || '').trim();
     if (!text) continue;
     const lineUserId = event.source?.userId || '';
+    // 「訂單狀態」：Reply 最近一筆訂單狀態卡（卡片按鈕送出的關鍵字）。
+    if (text.includes('訂單狀態') || text.includes('我的訂單')) {
+      if (event.replyToken) await replyMessages(event.replyToken, [await orderStatusCard(lineUserId)]);
+      continue;
+    }
     // 「取消結果」要先於「取消」判斷（前者含後者）：Reply 最新申請狀態。
     if (text.includes('取消結果')) {
       if (event.replyToken) await replyMessages(event.replyToken, [await cancelResultCard(lineUserId)]);
