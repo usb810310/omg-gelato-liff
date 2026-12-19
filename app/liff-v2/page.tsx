@@ -288,6 +288,9 @@ async function postJson(path: string, body: unknown) {
 }
 
 
+// 首次打開強制閱讀同意：同意紀錄存 localStorage（此裝置/瀏覽器），版本變更改 key 會重新跳出。
+const TERMS_VERSION = 'omg_liff_terms_v1';
+
 const MEMBER_TERMS = [
   { title: '會員辨認與紀錄', body: '我們用你的 LINE 帳號辨認會員，記錄訂單、點數與兌換券，方便取餐、集點和查詢紀錄。' },
   { title: '個人資料怎麼用', body: '你在會員中心填的姓氏與稱謂、手機、生日（Email 選填），只用來確認會員身分、核對取餐與提供會員服務，於會員存續期間保存，不會販售或用於無關推銷。線上付款由 LINE Pay 處理，本店不會留存您的信用卡號。' },
@@ -341,7 +344,9 @@ export default function LiffV2() {
   const [qrScannedAt, setQrScannedAt] = useState(0);
   const [qrUsedAt, setQrUsedAt] = useState(0);
   const [noticesOpen, setNoticesOpen] = useState(false);
-  const [termsOpen, setTermsOpen] = useState(false); // 會員使用說明與隱私權聲明抽屜（歡迎卡深連結 notice=1／會員中心入口）
+  const [termsOpen, setTermsOpen] = useState(false); // 會員使用說明與隱私權聲明抽屜（首次強制同意／歡迎卡深連結 notice=1／會員中心入口）
+  const [termsAgreed, setTermsAgreed] = useState(true); // 先視為已同意，避免已同意者閃一下抽屜；mount 後檢查 localStorage
+  const [profileSheetOpen, setProfileSheetOpen] = useState(false); // 編輯個人資料底部抽屜
   const [noticesSeenAt, setNoticesSeenAt] = useState(0);
   const seenPointsRef = useRef<Set<string> | null>(null);
   const seenOrdersRef = useRef<Map<string, string> | null>(null);
@@ -367,6 +372,12 @@ export default function LiffV2() {
   const [memberForm, setMemberForm] = useState({ surname: '', title: '', phone: '', birthday: '', email: '' });
   const [profileReward, setProfileReward] = useState<{ points: number; claimed: boolean }>({ points: 20, claimed: false });
   const [savingProfile, setSavingProfile] = useState(false);
+  const missingFields = [
+    !memberForm.surname.trim() && '姓氏',
+    !memberForm.title && '稱謂',
+    !/^09\d{8}$/.test(memberForm.phone.replace(/[\s-]/g, '')) && '手機',
+    !memberForm.birthday && '生日',
+  ].filter(Boolean) as string[];
   const tokenRef = useRef('');
 
   // 讀取此 LINE 帳號是否已手動移除「已轉移」卡片（重新整理/重開 LIFF 不再顯示）。
@@ -382,6 +393,17 @@ export default function LiffV2() {
     try { setNoticesSeenAt(Number(localStorage.getItem(noticesSeenKey(profile.userId)) || 0)); }
     catch { setNoticesSeenAt(0); }
   }, [profile?.userId]);
+
+  // 首次檢查：此裝置還沒同意過條款就自動跳出抽屜，同意前不能關閉。
+  useEffect(() => {
+    try {
+      const agreed = localStorage.getItem(TERMS_VERSION) === '1';
+      setTermsAgreed(agreed);
+      if (!agreed) setTermsOpen(true);
+    } catch {
+      // 瀏覽器阻擋 localStorage 時不卡住畫面
+    }
+  }, []);
 
   // 小卡深連結：mount 後、liff.init 前先套用 tab/orderNo（effect 依宣告順序執行）。
   useEffect(() => {
@@ -699,6 +721,7 @@ export default function LiffV2() {
 
   // 關閉說明頁時清掉深連結還原紀錄，避免下次開 LIFF 又被帶回說明頁。
   const closeMemberNotice = () => {
+    if (!termsAgreed) return; // 首次未同意前不能關閉（點背景/導航都不行）
     setTermsOpen(false);
     entryRef.current.delete('notice');
     try {
@@ -706,6 +729,17 @@ export default function LiffV2() {
       if (saved && new URLSearchParams(saved).get('notice')) sessionStorage.removeItem(ENTRY_KEY);
     } catch { /* ignore */ }
     requestAnimationFrame(() => mainRef.current?.scrollTo({ top: 0 }));
+  };
+
+  const handleAgreeTerms = () => {
+    try { localStorage.setItem(TERMS_VERSION, '1'); } catch { /* 忽略儲存錯誤 */ }
+    setTermsAgreed(true);
+    setTermsOpen(false);
+    entryRef.current.delete('notice');
+    try {
+      const saved = sessionStorage.getItem(ENTRY_KEY);
+      if (saved && new URLSearchParams(saved).get('notice')) sessionStorage.removeItem(ENTRY_KEY);
+    } catch { /* ignore */ }
   };
 
   const manualLogin = () => {
@@ -929,8 +963,8 @@ export default function LiffV2() {
     } catch (e) { showToast(friendlyError(e instanceof Error ? e.message : '', '許願失敗，請稍後再試')); }
     finally { setBusy(false); }
   };
-  const saveMemberProfile = async () => {
-    if (savingProfile || !tokenRef.current) return;
+  const saveMemberProfile = async (): Promise<boolean> => {
+    if (savingProfile || !tokenRef.current) return false;
     setSavingProfile(true);
     try {
       const r = await postJson('/api/member/profile', { accessToken: tokenRef.current, action: 'save', ...memberForm });
@@ -938,7 +972,8 @@ export default function LiffV2() {
       if (r.reward && !r.reward.alreadyProcessed && r.reward.points > 0) showToast(`個人資料已完成，回饋 ${r.reward.points} 點已入帳`);
       else showToast('個人資料已儲存');
       void refreshMember();
-    } catch (e) { showToast(e instanceof Error ? e.message : '儲存失敗，請稍後再試'); }
+      return true;
+    } catch (e) { showToast(e instanceof Error ? e.message : '儲存失敗，請稍後再試'); return false; }
     finally { setSavingProfile(false); }
   };
 
@@ -1307,37 +1342,122 @@ export default function LiffV2() {
 
 
       {tab === 'member' && (
-        <section className="tabTop">
-          <article className="card center">
-            {profile?.pictureUrl && <img className="avatar" src={profile.pictureUrl} alt="" width={72} height={72} />}
-            <h2>{profile?.displayName || '會員'}</h2>
-            <p className="muted">{profile?.memberNo ? `會員編號 ${profile.memberNo}` : ''}</p>
-            <p><strong>{balanceLabel} 點</strong>・兌換券 {vouchers.length} 張・訂單 {orders.length} 筆</p>
-            <button type="button" className="btn primary big" onClick={() => setTab('qr')}>會員碼（集點／兌換／取餐）</button>
-          </article>
-          <h2>個人資料</h2>
-          <article className="card">
-            {profileReward.claimed
-              ? <p className="muted">個人資料已完成，回饋點數已領取。</p>
-              : <p className="muted">填補完成送 {profileReward.points} 點，還差：{[!memberForm.surname.trim() && '姓氏', !memberForm.title && '稱謂（先生/小姐）', !/^09\d{8}$/.test(memberForm.phone.replace(/[\s-]/g, '')) && '手機', !memberForm.birthday && '生日'].filter(Boolean).join('、') || '填完按儲存領取'}</p>}
-            <label className="fieldLabel">姓氏<input className="input" value={memberForm.surname} maxLength={4} placeholder="只填姓氏，例：陳" onChange={(e) => setMemberForm((f) => ({ ...f, surname: e.target.value }))} /></label>
-            <div className="fieldLabel">稱謂
-              <div className="chips" style={{ marginTop: 6 }}>
-                {['先生', '小姐'].map((t) => (
-                  <button key={t} type="button" aria-pressed={memberForm.title === t} className={`chip btnChip ${memberForm.title === t ? 'sel' : ''}`} onClick={() => setMemberForm((f) => ({ ...f, title: t }))}>{t}</button>
-                ))}
+        <section className="memberAppPage">
+          <header className="appStickyHeader">
+            <h1 className="appStickyTitle">會員中心</h1>
+          </header>
+
+          <article className="walletHero">
+            <div className="walletTop">
+              <div className="walletUser">
+                {profile?.pictureUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img className="walletAvatar" src={profile.pictureUrl} alt="" width={52} height={52} />
+                ) : (
+                  <div className="walletAvatarFallback">{(profile?.displayName || 'M').slice(0, 1)}</div>
+                )}
+                <div className="walletMeta">
+                  <h2>{profile?.displayName || 'OMG 會員'}</h2>
+                  <p>{profile?.memberNo ? `NO. ${profile.memberNo}` : '歡迎加入 On My Gelato'}</p>
+                </div>
               </div>
-              {memberForm.surname.trim() && memberForm.title ? <p className="muted" style={{ margin: '8px 0 0', fontWeight: 400 }}>店家會稱呼您：{memberForm.surname.trim()}{memberForm.title}</p> : null}
+              <button type="button" className="walletQrPill" onClick={() => setTab('qr')}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="3" y="3" width="7" height="7" rx="1" />
+                  <rect x="14" y="3" width="7" height="7" rx="1" />
+                  <rect x="3" y="14" width="7" height="7" rx="1" />
+                  <path d="M14 14h3v3h-3zM20 14v3M14 20h6" />
+                </svg>
+                <span>會員碼</span>
+              </button>
             </div>
-            <label className="fieldLabel">手機<input className="input" value={memberForm.phone} inputMode="tel" maxLength={20} placeholder="09xxxxxxxx" onChange={(e) => setMemberForm((f) => ({ ...f, phone: e.target.value }))} /></label>
-            <label className="fieldLabel">生日<input className="input" type="date" value={memberForm.birthday} onChange={(e) => setMemberForm((f) => ({ ...f, birthday: e.target.value }))} /></label>
-            <label className="fieldLabel">Email（選填）<input className="input" type="email" value={memberForm.email} maxLength={120} placeholder="選填" onChange={(e) => setMemberForm((f) => ({ ...f, email: e.target.value }))} /></label>
-            <button className="btn primary big" disabled={savingProfile || !profile} onClick={() => void saveMemberProfile()}>{savingProfile ? '儲存中…' : profileReward.claimed ? '儲存個人資料' : `儲存並領取 ${profileReward.points} 點`}</button>
-            <p className="termsHint">儲存即表示您同意<button type="button" className="termsInlineLink" onClick={() => setTermsOpen(true)}>《會員使用說明與隱私權聲明》</button></p>
+
+            <div className="walletStats">
+              <button type="button" className="walletStatItem" onClick={() => setTab('points')}>
+                <strong>{balanceLabel}</strong>
+                <span>目前點數</span>
+              </button>
+              <div className="walletStatDivider" />
+              <button type="button" className="walletStatItem" onClick={() => setTab('points')}>
+                <strong>{vouchers.length}</strong>
+                <span>兌換券</span>
+              </button>
+              <div className="walletStatDivider" />
+              <button type="button" className="walletStatItem" onClick={() => setTab('service')}>
+                <strong>{orders.length}</strong>
+                <span>歷史訂單</span>
+              </button>
+            </div>
           </article>
-          <div className="memberFooter">
-            <button type="button" className="termsFooterBtn" onClick={() => setTermsOpen(true)}>
-              <span>會員使用說明與隱私權聲明</span><span aria-hidden="true">›</span>
+
+          <div className="iosGroupLabel">帳號與權益</div>
+          <div className="iosGroup">
+            <button type="button" className="iosRow" onClick={() => setProfileSheetOpen(true)}>
+              <span className="iosRowLeft">
+                <span className="iosIconBadge">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="8" r="4" />
+                    <path d="M4 20a8 8 0 0 1 16 0" />
+                  </svg>
+                </span>
+                <span className="iosRowText">
+                  <strong>編輯個人資料</strong>
+                  <small>
+                    {memberForm.surname.trim() && memberForm.title
+                      ? `${memberForm.surname.trim()}${memberForm.title}・${memberForm.phone || '未填手機'}`
+                      : '填寫姓氏、稱謂、手機與生日'}
+                  </small>
+                </span>
+              </span>
+              <span className="iosRowRight">
+                {profileReward.claimed ? (
+                  <span className="iosTagDone">已完成</span>
+                ) : (
+                  <span className="iosTagReward">+{profileReward.points} 點</span>
+                )}
+                <span className="iosChevron" aria-hidden="true">›</span>
+              </span>
+            </button>
+
+            <button type="button" className="iosRow" onClick={() => setTab('qr')}>
+              <span className="iosRowLeft">
+                <span className="iosIconBadge">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="3" y="3" width="7" height="7" rx="1" />
+                    <rect x="14" y="3" width="7" height="7" rx="1" />
+                    <rect x="3" y="14" width="7" height="7" rx="1" />
+                    <path d="M14 14h3v3h-3zM20 14v3M14 20h6" />
+                  </svg>
+                </span>
+                <span className="iosRowText">
+                  <strong>門市會員碼</strong>
+                  <small>現場結帳集點、核銷兌換券、取餐</small>
+                </span>
+              </span>
+              <span className="iosRowRight">
+                <span className="iosChevron" aria-hidden="true">›</span>
+              </span>
+            </button>
+          </div>
+
+          <div className="iosGroupLabel">關於與條款</div>
+          <div className="iosGroup">
+            <button type="button" className="iosRow" onClick={() => setTermsOpen(true)}>
+              <span className="iosRowLeft">
+                <span className="iosIconBadge">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                    <path d="M14 2v6h6M8 13h8M8 17h5" />
+                  </svg>
+                </span>
+                <span className="iosRowText">
+                  <strong>會員使用說明與隱私權聲明</strong>
+                  <small>點數規則、舊卡轉移、取消與退款</small>
+                </span>
+              </span>
+              <span className="iosRowRight">
+                <span className="iosChevron" aria-hidden="true">›</span>
+              </span>
             </button>
           </div>
         </section>
@@ -1364,13 +1484,81 @@ export default function LiffV2() {
       )}
 
 
+      {profileSheetOpen && (
+        <div className="sheetWrap" onClick={() => { if (!savingProfile) setProfileSheetOpen(false); }}>
+          <div className="sheet sheetAnimate" role="dialog" aria-modal="true" aria-label="編輯個人資料" onClick={(e) => e.stopPropagation()}>
+            <div className="sheetHandle" aria-hidden="true" />
+            <div className="termsSheetHead">
+              <h2>編輯個人資料</h2>
+              <button type="button" className="termsCloseBtn" aria-label="關閉" onClick={() => setProfileSheetOpen(false)}>×</button>
+            </div>
+
+            <div className="sheetBody" style={{ maxHeight: '65vh', overflowY: 'auto' }}>
+              {profileReward.claimed ? (
+                <p className="muted" style={{ marginTop: 0 }}>個人資料已完成，回饋點數已領取。</p>
+              ) : (
+                <p className="muted" style={{ marginTop: 0 }}>
+                  填寫完成送 <strong>{profileReward.points} 點</strong>
+                  {missingFields.length > 0 ? `（還差：${missingFields.join('、')}）` : '，按儲存即可領取'}
+                </p>
+              )}
+
+              <label className="fieldLabel">
+                姓氏
+                <input className="input" value={memberForm.surname} maxLength={4} placeholder="只填姓氏，例：陳"
+                  onChange={(e) => setMemberForm((f) => ({ ...f, surname: e.target.value }))} />
+              </label>
+
+              <div className="fieldLabel">
+                稱謂
+                <div className="chips" style={{ marginTop: 6 }}>
+                  {['先生', '小姐'].map((t) => (
+                    <button key={t} type="button" aria-pressed={memberForm.title === t}
+                      className={`chip btnChip ${memberForm.title === t ? 'sel' : ''}`}
+                      onClick={() => setMemberForm((f) => ({ ...f, title: t }))}>
+                      {t}
+                    </button>
+                  ))}
+                </div>
+                {memberForm.surname.trim() && memberForm.title ? <p className="muted" style={{ margin: '8px 0 0', fontWeight: 400 }}>店家會稱呼您：{memberForm.surname.trim()}{memberForm.title}</p> : null}
+              </div>
+
+              <label className="fieldLabel">
+                手機
+                <input className="input" value={memberForm.phone} inputMode="tel" maxLength={20} placeholder="09xxxxxxxx"
+                  onChange={(e) => setMemberForm((f) => ({ ...f, phone: e.target.value }))} />
+              </label>
+
+              <label className="fieldLabel">
+                生日
+                <input className="input" type="date" value={memberForm.birthday}
+                  onChange={(e) => setMemberForm((f) => ({ ...f, birthday: e.target.value }))} />
+              </label>
+
+              <label className="fieldLabel">
+                Email（選填）
+                <input className="input" type="email" value={memberForm.email} maxLength={120} placeholder="選填"
+                  onChange={(e) => setMemberForm((f) => ({ ...f, email: e.target.value }))} />
+              </label>
+            </div>
+
+            <button type="button" className="btn primary big" style={{ marginTop: 12 }}
+              disabled={savingProfile || !profile}
+              onClick={async () => { if (await saveMemberProfile()) setProfileSheetOpen(false); }}>
+              {savingProfile ? '儲存中…' : profileReward.claimed ? '儲存個人資料' : `儲存並領取 ${profileReward.points} 點`}
+            </button>
+            <p className="termsHint">儲存即表示您同意<button type="button" className="termsInlineLink" onClick={() => setTermsOpen(true)}>《會員使用說明與隱私權聲明》</button></p>
+          </div>
+        </div>
+      )}
+
       {termsOpen && (
-        <div className="sheetWrap" onClick={closeMemberNotice}>
+        <div className="sheetWrap" onClick={() => { if (termsAgreed) closeMemberNotice(); }}>
           <div className="sheet" role="dialog" aria-modal="true" aria-label="會員使用說明與隱私權聲明" onClick={(e) => e.stopPropagation()}>
             <div className="sheetHandle" aria-hidden="true" />
             <div className="termsSheetHead">
               <h2>會員使用說明與隱私權聲明</h2>
-              <button type="button" className="termsCloseBtn" aria-label="關閉" onClick={closeMemberNotice}>×</button>
+              {termsAgreed && <button type="button" className="termsCloseBtn" aria-label="關閉" onClick={closeMemberNotice}>×</button>}
             </div>
             <div className="sheetBody termsSheetBody">
               {MEMBER_TERMS.map((item) => (
@@ -1378,7 +1566,7 @@ export default function LiffV2() {
               ))}
               <footer className="termsMeta"><strong>On My Gelato</strong><span>宜蘭縣羅東鎮大新里和平路 79 號</span><span>最後更新：2026 年 12 月</span></footer>
             </div>
-            <button type="button" className="btn primary big" style={{ marginTop: 12 }} onClick={closeMemberNotice}>我知道了</button>
+            <button type="button" className="btn primary big" style={{ marginTop: 12 }} onClick={termsAgreed ? closeMemberNotice : handleAgreeTerms}>{termsAgreed ? '我知道了' : '我已閱讀並同意'}</button>
           </div>
         </div>
       )}
@@ -1769,4 +1957,41 @@ button.chip{cursor:pointer}
 .termsBlock p{margin:0;font-size:13.5px;line-height:1.7;color:#4a5550}
 .termsMeta{margin-top:14px;padding:12px 14px;border-radius:12px;background:#f6f5f0;display:flex;flex-direction:column;gap:2px;font-size:12px;color:#6c7772}
 .termsMeta strong{color:var(--ink);font-size:13px}
+
+@keyframes tabFadeIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+@keyframes sheetUp{from{transform:translateY(28px);opacity:.6}to{transform:translateY(0);opacity:1}}
+.memberAppPage{animation:tabFadeIn .18s ease-out}
+.sheetAnimate{animation:sheetUp .22s cubic-bezier(.16,1,.3,1)}
+.appStickyHeader{position:sticky;top:-20px;z-index:20;margin:-20px -18px 14px;padding:14px 18px 10px;background:rgba(246,245,240,.88);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-bottom:1px solid rgba(31,41,37,.06);display:flex;align-items:center;justify-content:center}
+.appStickyTitle{margin:0;font-size:16px;font-weight:700;letter-spacing:.02em;color:var(--ink)}
+.walletHero{background:linear-gradient(145deg,#1d4d41,#13342c);color:#fff;border-radius:20px;padding:18px;box-shadow:0 12px 28px rgba(23,63,53,.18);margin-bottom:20px}
+.walletTop{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.walletUser{display:flex;align-items:center;gap:12px;min-width:0}
+.walletAvatar,.walletAvatarFallback{width:50px;height:50px;border-radius:50%;flex:0 0 50px;border:2px solid rgba(255,255,255,.24);object-fit:cover}
+.walletAvatarFallback{display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.14);font-size:18px;font-weight:700}
+.walletMeta{min-width:0}
+.walletMeta h2{margin:0;font-size:17px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.walletMeta p{margin:3px 0 0;font-size:12px;color:rgba(255,255,255,.72);letter-spacing:.03em}
+.walletQrPill{display:inline-flex;align-items:center;gap:6px;padding:8px 12px;min-height:36px !important;border-radius:999px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.14);color:#fff;font-size:13px;font-weight:600;cursor:pointer;flex-shrink:0;transition:transform .12s ease,background .15s ease}
+.walletQrPill:active{transform:scale(.94);background:rgba(255,255,255,.24)}
+.walletStats{margin-top:16px;padding-top:14px;border-top:1px solid rgba(255,255,255,.14);display:grid;grid-template-columns:1fr 1px 1fr 1px 1fr;align-items:center}
+.walletStatItem{display:flex;flex-direction:column;align-items:center;gap:2px;border:0;background:transparent;color:#fff;padding:4px 0;min-height:44px;cursor:pointer}
+.walletStatItem:active{opacity:.72}
+.walletStatItem strong{font-size:20px;font-weight:800;line-height:1.1}
+.walletStatItem span{font-size:11px;color:rgba(255,255,255,.72)}
+.walletStatDivider{width:1px;height:24px;background:rgba(255,255,255,.16)}
+.iosGroupLabel{font-size:12px;font-weight:600;color:#7c8782;margin:0 0 8px 6px;letter-spacing:.04em}
+.iosGroup{background:#fff;border-radius:16px;border:1px solid rgba(31,41,37,.06);overflow:hidden;margin-bottom:18px;box-shadow:0 2px 10px rgba(31,41,37,.03)}
+.iosRow{width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 14px;border:0;border-bottom:1px solid rgba(31,41,37,.06);background:#fff;text-align:left;cursor:pointer;transition:background .12s ease}
+.iosRow:last-child{border-bottom:0}
+.iosRow:active{background:#f2f3ef}
+.iosRowLeft{display:flex;align-items:center;gap:12px;min-width:0}
+.iosIconBadge{width:34px;height:34px;border-radius:10px;background:#f4f5f0;color:var(--forest);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.iosRowText{display:flex;flex-direction:column;gap:2px;min-width:0}
+.iosRowText strong{font-size:14.5px;font-weight:600;color:var(--ink)}
+.iosRowText small{font-size:12px;color:#7c8782;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.iosRowRight{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.iosTagReward{padding:3px 8px;border-radius:999px;background:#fdf1ea;color:var(--terracotta);font-size:12px;font-weight:700}
+.iosTagDone{padding:3px 8px;border-radius:999px;background:#eaf3ee;color:var(--forest);font-size:12px;font-weight:600}
+.iosChevron{font-size:18px;color:#b2bbb6;line-height:1}
 `;
