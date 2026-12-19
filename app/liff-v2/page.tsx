@@ -287,6 +287,17 @@ async function postJson(path: string, body: unknown) {
   return result;
 }
 
+
+const MEMBER_TERMS = [
+  { title: '會員辨認與紀錄', body: '我們用你的 LINE 帳號辨認會員，記錄訂單、點數與兌換券，方便取餐、集點和查詢紀錄。' },
+  { title: '個人資料怎麼用', body: '你在會員中心填的姓氏與稱謂、手機、生日（Email 選填），只用來確認會員身分、核對取餐與提供會員服務，於會員存續期間保存，不會販售或用於無關推銷。線上付款由 LINE Pay 處理，本店不會留存您的信用卡號。' },
+  { title: '查詢、更正與刪除', body: '想查詢、更正、停止使用或刪除會員資料，隨時透過官方 LINE 或向門市人員告知。刪除後點數與兌換券會一併失效且無法復原，店家會先與您確認再處理。' },
+  { title: '點數與兌換', body: '獨享杯回饋 10 點、雙重奏回饋 12 點，分享盒與茶品不回饋。兌換券：獨享杯 100 點、雙重奏 120 點；半價券：獨享杯 50 點、雙重奏 60 點。點數可持續累積，僅限本人於門市或線上點餐使用，不得折換現金或轉讓他人。現場付款在 POS 結帳後入點，LINE Pay 在付款成功後入點。' },
+  { title: '舊 LINE 集點卡轉移', body: '舊 LINE 集點卡 1 章 = 10 點，每個 LINE 帳號限轉移一次。轉移時由門市人員現場核對並核銷舊卡。' },
+  { title: '取消訂單與退款', body: '取消訂單採申請制，由店家確認同意後方完成取消。已付款訂單請由 LIFF 訂單卡提出申請，店家同意後系統將自動送出退款；LINE Pay 實際入帳或刷退時間依 LINE Pay 與發卡銀行作業為準。' },
+  { title: '規則調整', body: 'On My Gelato 保留調整會員與點數規則之權利，若有異動將公告於門市或官方 LINE。' },
+];
+
 export default function LiffV2() {
   // 深連結在 mount 後解析（SSR 沒有 window，useState initializer 讀 query
   // 會與 server HTML 不一致造成 hydration 問題、參數被丟掉回首頁）。
@@ -330,7 +341,7 @@ export default function LiffV2() {
   const [qrScannedAt, setQrScannedAt] = useState(0);
   const [qrUsedAt, setQrUsedAt] = useState(0);
   const [noticesOpen, setNoticesOpen] = useState(false);
-  const [memberNoticeOpen, setMemberNoticeOpen] = useState(false); // 會員使用說明檢視（會員中心底部入口／深連結 notice=1）
+  const [termsOpen, setTermsOpen] = useState(false); // 會員使用說明與隱私權聲明抽屜（歡迎卡深連結 notice=1／會員中心入口）
   const [noticesSeenAt, setNoticesSeenAt] = useState(0);
   const seenPointsRef = useRef<Set<string> | null>(null);
   const seenOrdersRef = useRef<Map<string, string> | null>(null);
@@ -377,7 +388,7 @@ export default function LiffV2() {
     const { params, fromUrl } = entryParams();
     entryRef.current = params;
     const target = tabFromParam(params.get('tab'));
-    if (params.get('notice') === '1') { setTab('member'); setMemberNoticeOpen(true); }
+    if (params.get('notice') === '1') { setTab('member'); setTermsOpen(true); }
     else if (target) setTab(target);
     else if (params.get('orderNo') || params.get('orderId')) setTab('service');
     setHighlightOrderNo(params.get('orderNo') || params.get('orderId') || '');
@@ -688,7 +699,7 @@ export default function LiffV2() {
 
   // 關閉說明頁時清掉深連結還原紀錄，避免下次開 LIFF 又被帶回說明頁。
   const closeMemberNotice = () => {
-    setMemberNoticeOpen(false);
+    setTermsOpen(false);
     entryRef.current.delete('notice');
     try {
       const saved = sessionStorage.getItem(ENTRY_KEY);
@@ -1294,31 +1305,8 @@ export default function LiffV2() {
         </section>
       )}
 
-      {tab === 'member' && memberNoticeOpen && (
-        <section className="tabTop">
-          <button type="button" className="btn memberNoticeBack" onClick={closeMemberNotice}>‹ 返回會員中心</button>
-          <h2 className="memberNoticeTitle">會員使用說明</h2>
-          <article className="card memberNoticeCard">
-            <h3>會員辨認與紀錄</h3>
-            <p>我們用你的 LINE 帳號辨認會員，記錄訂單、點數與兌換券，方便取餐、集點和查詢紀錄。</p>
-            <h3>個人資料怎麼用</h3>
-            <p>你在會員中心填的姓氏與先生／小姐稱呼、手機、生日（電子信箱選填），只用來確認會員身分和提供會員服務，不會賣給別人，也不會拿去做跟 OMG 無關的推銷。</p>
-            <h3>查詢、更正與刪除</h3>
-            <p>想查詢、更正或停止使用、刪除會員資料，隨時跟店家說。刪除後點數與兌換券會一併失效且無法復原，店家會先跟你確認再處理。</p>
-            <h3>點數與兌換</h3>
-            <p>獨享杯回饋 10 點、雙重奏回饋 12 點，分享盒與茶品不回饋。兌換券：獨享杯 100 點、雙重奏 120 點；半價券：獨享杯 50 點、雙重奏 60 點。點數可持續累積。</p>
-            <p>現場付款在 POS 結帳後入點，LINE Pay 在付款成功後入點。</p>
-            <h3>舊 LINE 集點卡轉移</h3>
-            <p>舊 LINE 集點卡 1 章 = 10 點，一個 LINE 帳號只能轉一次。轉移時店員會核對並核銷舊卡。</p>
-            <h3>取消訂單</h3>
-            <p>取消訂單是申請，由店家確認同意後才取消。已付款訂單請從 LIFF 訂單卡申請，店家同意後會自動退款。</p>
-            <p className="memberNoticeSign">On My Gelato<br />宜蘭縣羅東鎮大新里和平路 79 號</p>
-          </article>
-          <button type="button" className="btn big memberNoticeReturn" onClick={closeMemberNotice}>返回會員中心</button>
-        </section>
-      )}
 
-      {tab === 'member' && !memberNoticeOpen && (
+      {tab === 'member' && (
         <section className="tabTop">
           <article className="card center">
             {profile?.pictureUrl && <img className="avatar" src={profile.pictureUrl} alt="" width={72} height={72} />}
@@ -1345,13 +1333,13 @@ export default function LiffV2() {
             <label className="fieldLabel">生日<input className="input" type="date" value={memberForm.birthday} onChange={(e) => setMemberForm((f) => ({ ...f, birthday: e.target.value }))} /></label>
             <label className="fieldLabel">Email（選填）<input className="input" type="email" value={memberForm.email} maxLength={120} placeholder="選填" onChange={(e) => setMemberForm((f) => ({ ...f, email: e.target.value }))} /></label>
             <button className="btn primary big" disabled={savingProfile || !profile} onClick={() => void saveMemberProfile()}>{savingProfile ? '儲存中…' : profileReward.claimed ? '儲存個人資料' : `儲存並領取 ${profileReward.points} 點`}</button>
+            <p className="termsHint">儲存即表示您同意<button type="button" className="termsInlineLink" onClick={() => setTermsOpen(true)}>《會員使用說明與隱私權聲明》</button></p>
           </article>
-          <article className="card memberNoticeEntryCard">
-            <button type="button" className="memberNoticeEntry" onClick={() => { setMemberNoticeOpen(true); requestAnimationFrame(() => mainRef.current?.scrollTo({ top: 0 })); }}>
-              <span className="memberNoticeEntryText"><strong>會員使用說明</strong><span className="muted">個人資料、點數與取消訂單說明</span></span>
-              <span className="memberNoticeChevron" aria-hidden="true">›</span>
+          <div className="memberFooter">
+            <button type="button" className="termsFooterBtn" onClick={() => setTermsOpen(true)}>
+              <span>會員使用說明與隱私權聲明</span><span aria-hidden="true">›</span>
             </button>
-          </article>
+          </div>
         </section>
       )}
 
@@ -1371,6 +1359,26 @@ export default function LiffV2() {
                 showToast('已移除，之後不再顯示');
               }}>確認移除</button>
             </div>
+          </div>
+        </div>
+      )}
+
+
+      {termsOpen && (
+        <div className="sheetWrap" onClick={closeMemberNotice}>
+          <div className="sheet" role="dialog" aria-modal="true" aria-label="會員使用說明與隱私權聲明" onClick={(e) => e.stopPropagation()}>
+            <div className="sheetHandle" aria-hidden="true" />
+            <div className="termsSheetHead">
+              <h2>會員使用說明與隱私權聲明</h2>
+              <button type="button" className="termsCloseBtn" aria-label="關閉" onClick={closeMemberNotice}>×</button>
+            </div>
+            <div className="sheetBody termsSheetBody">
+              {MEMBER_TERMS.map((item) => (
+                <section key={item.title} className="termsBlock"><h3>{item.title}</h3><p>{item.body}</p></section>
+              ))}
+              <footer className="termsMeta"><strong>On My Gelato</strong><span>宜蘭縣羅東鎮大新里和平路 79 號</span><span>最後更新：2026 年 12 月</span></footer>
+            </div>
+            <button type="button" className="btn primary big" style={{ marginTop: 12 }} onClick={closeMemberNotice}>我知道了</button>
           </div>
         </div>
       )}
@@ -1745,4 +1753,20 @@ button.chip{cursor:pointer}
 .bottomBarBtn{flex:none;min-height:48px;border:0;border-radius:999px;background:#c96a3b;color:#fff;font-size:15px;font-weight:700;padding:12px 22px;cursor:pointer;white-space:nowrap}
 .bottomBarBtn:disabled{opacity:.45;cursor:not-allowed}
 @media (max-width:380px){.nav-label{font-size:10.5px}.balance{font-size:60px}.grid2{gap:10px}.productName{font-size:16px}.productRow{gap:12px;padding:14px}.productMedia{width:80px}.productPhoto{width:80px;height:76px}.slotGrid{grid-template-columns:repeat(3,1fr)}}
+
+.termsHint{margin:10px 0 0;text-align:center;font-size:12px;color:#7c8782;line-height:1.5}
+.termsInlineLink{display:inline;border:0;background:transparent;padding:0;min-height:0 !important;color:var(--forest);font-weight:600;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.memberFooter{margin-top:16px;padding-bottom:8px;display:flex;justify-content:center}
+.termsFooterBtn{display:inline-flex;align-items:center;gap:6px;border:0;background:transparent;color:#7c8782;font-size:13px;font-weight:500;padding:8px 14px;border-radius:999px;cursor:pointer}
+.termsFooterBtn:active{background:rgba(31,41,37,.06);color:var(--ink)}
+.termsSheetHead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
+.termsSheetHead h2{margin:0;font-size:18px}
+.termsCloseBtn{width:36px;height:36px;min-height:36px !important;border-radius:50%;border:0;background:rgba(31,41,37,.06);color:var(--ink);font-size:20px;line-height:1;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.termsSheetBody{max-height:60vh;overflow-y:auto;padding-right:4px}
+.termsBlock{padding:12px 0;border-bottom:1px solid rgba(31,41,37,.08)}
+.termsBlock:last-of-type{border-bottom:0}
+.termsBlock h3{margin:0 0 6px;font-size:15px;font-weight:700;color:var(--ink)}
+.termsBlock p{margin:0;font-size:13.5px;line-height:1.7;color:#4a5550}
+.termsMeta{margin-top:14px;padding:12px 14px;border-radius:12px;background:#f6f5f0;display:flex;flex-direction:column;gap:2px;font-size:12px;color:#6c7772}
+.termsMeta strong{color:var(--ink);font-size:13px}
 `;
