@@ -1485,11 +1485,11 @@ html,body{background:#f6f5f0}
 .brandName{display:flex;align-items:baseline;gap:8px;white-space:nowrap}.brandName strong{font-size:20px;font-weight:800;letter-spacing:.04em;color:#6f655a}.brandSub{font-size:16px;font-weight:400;color:#9a8f83}
 .pageHeadSpacer{flex:1 1 auto}
 .orderHint{margin:-4px 0 12px;font-size:14px;font-weight:600;color:var(--terracotta)}
-.catNav{position:sticky;top:0;z-index:15;display:flex;gap:24px;overflow-x:auto;margin:0 -18px;padding:0 18px;background:#f6f5f0;border-bottom:1px solid rgba(31,41,37,.1);scrollbar-width:none}
+.catNav{position:sticky;top:0;z-index:15;display:flex;gap:24px;overflow-x:auto;margin:0 -18px;padding:0 18px;background:#f6f5f0;box-shadow:0 -20px 0 #f6f5f0;border-bottom:1px solid rgba(31,41,37,.1);scrollbar-width:none}
 .catNav::-webkit-scrollbar{display:none}
 .catNav button{flex:none;min-height:48px;border:0;border-bottom:2px solid transparent;background:transparent;padding:0 2px;font-size:14px;font-weight:600;color:rgba(31,41,37,.5);cursor:pointer}
 .catNav button:hover,.catNav button:focus-visible{color:var(--ink);border-bottom-color:var(--terracotta)}
-#omg-flavors,#omg-order,#omg-cart{scroll-margin-top:64px}
+#omg-flavors,#omg-order,#omg-cart{scroll-margin-top:76px}
 .sectionRow{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
 .sectionRow h2{margin-bottom:12px}
 .sectionNote{color:rgba(31,41,37,.5);font-size:13px;white-space:nowrap}
