@@ -6,7 +6,8 @@
 // 取餐時間：店休隔天開店前不可預訂今日，連續營業可預訂明天（店主 2026-12-18）。
 // 付款：現場付款／LINE Pay 擇一；推播只留下單完成小卡一則。
 // 營業狀態文案照 2026-12-17 統一文案表（七狀態），在本檔把 lib 的 label 對照轉換，不改 lib。
-// 小卡深連結：?tab=service&orderNo=...（查看訂單）、?tab=qr（會員碼；舊 ?tab=payment 亦相容）。
+// 小卡深連結：?tab=service&orderNo=...（查看訂單）、?tab=qr（會員碼；舊 ?tab=payment 亦相容）、
+// ?tab=member&notice=1（會員使用說明，歡迎卡第三顆按鈕與會員中心底部入口共用）。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import liff from '@line/liff';
@@ -147,7 +148,8 @@ function pickupInfoLabel(o: Order) {
 
 
 // ---- 深連結解析（小卡）----
-// 直接參數：/liff-v2?tab=service&orderNo=WEB-XXX、?tab=qr（舊 ?tab=payment 亦可）
+// 直接參數：/liff-v2?tab=service&orderNo=WEB-XXX、?tab=qr（舊 ?tab=payment 亦可）、
+// /liff-v2?tab=member&notice=1（會員使用說明）
 // LIFF URL 參數會被包進 liff.state（例如 %2F%3Ftab%3Dservice），一併解析；
 // liff.init 的二次跳轉或登入跳轉可能吃掉 query，因此 mount 後、init 前先解析，
 // 並存 sessionStorage，登入回來（redirectUri 不能帶參數，否則與 Callback URL
@@ -173,8 +175,8 @@ function entryParams(): { params: URLSearchParams; fromUrl: boolean } {
   merge(window.location.search);
   const state = params.get('liff.state');
   if (state) { try { merge(decodeURIComponent(state)); } catch { merge(state); } }
-  if (window.location.hash.includes('tab=')) merge(window.location.hash);
-  const fromUrl = params.has('tab') || params.has('orderNo') || params.has('payment');
+  if (window.location.hash.includes('tab=') || window.location.hash.includes('notice=')) merge(window.location.hash);
+  const fromUrl = params.has('tab') || params.has('orderNo') || params.has('payment') || params.has('notice');
   if (!fromUrl) {
     try { const saved = sessionStorage.getItem(ENTRY_KEY); if (saved) merge(saved); } catch { /* ignore */ }
   }
@@ -285,6 +287,17 @@ async function postJson(path: string, body: unknown) {
   return result;
 }
 
+
+const MEMBER_TERMS = [
+  { title: '會員辨認與紀錄', body: '我們用你的 LINE 帳號辨認會員，記錄訂單、點數與兌換券，方便取餐、集點和查詢紀錄。' },
+  { title: '個人資料怎麼用', body: '你在會員中心填的姓氏與稱謂、手機、生日（Email 選填），只用來確認會員身分、核對取餐與提供會員服務，於會員存續期間保存，不會販售或用於無關推銷。線上付款由 LINE Pay 處理，本店不會留存您的信用卡號。' },
+  { title: '查詢、更正與刪除', body: '想查詢、更正、停止使用或刪除會員資料，隨時透過官方 LINE 或向門市人員告知。刪除後點數與兌換券會一併失效且無法復原，店家會先與您確認再處理。' },
+  { title: '點數與兌換', body: '獨享杯回饋 10 點、雙重奏回饋 12 點，分享盒與茶品不回饋。兌換券：獨享杯 100 點、雙重奏 120 點；半價券：獨享杯 50 點、雙重奏 60 點。點數可持續累積，僅限本人於門市或線上點餐使用，不得折換現金或轉讓他人。現場付款在 POS 結帳後入點，LINE Pay 在付款成功後入點。' },
+  { title: '舊 LINE 集點卡轉移', body: '舊 LINE 集點卡 1 章 = 10 點，每個 LINE 帳號限轉移一次。轉移時由門市人員現場核對並核銷舊卡。' },
+  { title: '取消訂單與退款', body: '取消訂單採申請制，由店家確認同意後方完成取消。已付款訂單請由 LIFF 訂單卡提出申請，店家同意後系統將自動送出退款；LINE Pay 實際入帳或刷退時間依 LINE Pay 與發卡銀行作業為準。' },
+  { title: '規則調整', body: 'On My Gelato 保留調整會員與點數規則之權利，若有異動將公告於門市或官方 LINE。' },
+];
+
 export default function LiffV2() {
   // 深連結在 mount 後解析（SSR 沒有 window，useState initializer 讀 query
   // 會與 server HTML 不一致造成 hydration 問題、參數被丟掉回首頁）。
@@ -328,6 +341,7 @@ export default function LiffV2() {
   const [qrScannedAt, setQrScannedAt] = useState(0);
   const [qrUsedAt, setQrUsedAt] = useState(0);
   const [noticesOpen, setNoticesOpen] = useState(false);
+  const [termsOpen, setTermsOpen] = useState(false); // 會員使用說明與隱私權聲明抽屜（歡迎卡深連結 notice=1／會員中心入口）
   const [noticesSeenAt, setNoticesSeenAt] = useState(0);
   const seenPointsRef = useRef<Set<string> | null>(null);
   const seenOrdersRef = useRef<Map<string, string> | null>(null);
@@ -374,11 +388,12 @@ export default function LiffV2() {
     const { params, fromUrl } = entryParams();
     entryRef.current = params;
     const target = tabFromParam(params.get('tab'));
-    if (target) setTab(target);
+    if (params.get('notice') === '1') { setTab('member'); setTermsOpen(true); }
+    else if (target) setTab(target);
     else if (params.get('orderNo') || params.get('orderId')) setTab('service');
     setHighlightOrderNo(params.get('orderNo') || params.get('orderId') || '');
     try {
-      if (fromUrl && (params.get('tab') || params.get('orderNo'))) {
+      if (fromUrl && (params.get('tab') || params.get('orderNo') || params.get('notice'))) {
         sessionStorage.setItem(ENTRY_KEY, params.toString());
       } else if (!fromUrl) {
         sessionStorage.removeItem(ENTRY_KEY);
@@ -559,7 +574,7 @@ export default function LiffV2() {
           if (canAutoLogin && Date.now() - lastTry > 60000) {
             sessionStorage.setItem('omg-liff-auto-login-at', String(Date.now()));
             // 保存深連結（tab/orderNo），登入回來後還原到小卡指定的分頁
-            if (entryRef.current.get('tab') || entryRef.current.get('orderNo')) sessionStorage.setItem(ENTRY_KEY, entryRef.current.toString());
+            if (entryRef.current.get('tab') || entryRef.current.get('orderNo') || entryRef.current.get('notice')) sessionStorage.setItem(ENTRY_KEY, entryRef.current.toString());
             if (!cancelled) setStatus('正在自動登入 LINE…');
             liff.login({ redirectUri: `${window.location.origin}/liff-v2` });
             return;
@@ -682,8 +697,19 @@ export default function LiffV2() {
   useEffect(() => { if (!highlightOrderNo) mainRef.current?.scrollTo({ top: 0 }); }, [tab, highlightOrderNo]);
   useEffect(() => { const t = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(t); }, []);
 
+  // 關閉說明頁時清掉深連結還原紀錄，避免下次開 LIFF 又被帶回說明頁。
+  const closeMemberNotice = () => {
+    setTermsOpen(false);
+    entryRef.current.delete('notice');
+    try {
+      const saved = sessionStorage.getItem(ENTRY_KEY);
+      if (saved && new URLSearchParams(saved).get('notice')) sessionStorage.removeItem(ENTRY_KEY);
+    } catch { /* ignore */ }
+    requestAnimationFrame(() => mainRef.current?.scrollTo({ top: 0 }));
+  };
+
   const manualLogin = () => {
-    if (entryRef.current.get('tab') || entryRef.current.get('orderNo')) { try { sessionStorage.setItem(ENTRY_KEY, entryRef.current.toString()); } catch { /* ignore */ } }
+    if (entryRef.current.get('tab') || entryRef.current.get('orderNo') || entryRef.current.get('notice')) { try { sessionStorage.setItem(ENTRY_KEY, entryRef.current.toString()); } catch { /* ignore */ } }
     // redirectUri 必須與 LINE Login channel 已註冊的 Callback URL 完全一致，
     // 未註冊的網域（新 Preview）按下去仍會 400，需先在 LINE Developers 加入。
     liff.login({ redirectUri: `${window.location.origin}/liff-v2` });
@@ -1279,6 +1305,7 @@ export default function LiffV2() {
         </section>
       )}
 
+
       {tab === 'member' && (
         <section className="tabTop">
           <article className="card center">
@@ -1306,7 +1333,13 @@ export default function LiffV2() {
             <label className="fieldLabel">生日<input className="input" type="date" value={memberForm.birthday} onChange={(e) => setMemberForm((f) => ({ ...f, birthday: e.target.value }))} /></label>
             <label className="fieldLabel">Email（選填）<input className="input" type="email" value={memberForm.email} maxLength={120} placeholder="選填" onChange={(e) => setMemberForm((f) => ({ ...f, email: e.target.value }))} /></label>
             <button className="btn primary big" disabled={savingProfile || !profile} onClick={() => void saveMemberProfile()}>{savingProfile ? '儲存中…' : profileReward.claimed ? '儲存個人資料' : `儲存並領取 ${profileReward.points} 點`}</button>
+            <p className="termsHint">儲存即表示您同意<button type="button" className="termsInlineLink" onClick={() => setTermsOpen(true)}>《會員使用說明與隱私權聲明》</button></p>
           </article>
+          <div className="memberFooter">
+            <button type="button" className="termsFooterBtn" onClick={() => setTermsOpen(true)}>
+              <span>會員使用說明與隱私權聲明</span><span aria-hidden="true">›</span>
+            </button>
+          </div>
         </section>
       )}
 
@@ -1326,6 +1359,26 @@ export default function LiffV2() {
                 showToast('已移除，之後不再顯示');
               }}>確認移除</button>
             </div>
+          </div>
+        </div>
+      )}
+
+
+      {termsOpen && (
+        <div className="sheetWrap" onClick={closeMemberNotice}>
+          <div className="sheet" role="dialog" aria-modal="true" aria-label="會員使用說明與隱私權聲明" onClick={(e) => e.stopPropagation()}>
+            <div className="sheetHandle" aria-hidden="true" />
+            <div className="termsSheetHead">
+              <h2>會員使用說明與隱私權聲明</h2>
+              <button type="button" className="termsCloseBtn" aria-label="關閉" onClick={closeMemberNotice}>×</button>
+            </div>
+            <div className="sheetBody termsSheetBody">
+              {MEMBER_TERMS.map((item) => (
+                <section key={item.title} className="termsBlock"><h3>{item.title}</h3><p>{item.body}</p></section>
+              ))}
+              <footer className="termsMeta"><strong>On My Gelato</strong><span>宜蘭縣羅東鎮大新里和平路 79 號</span><span>最後更新：2026 年 12 月</span></footer>
+            </div>
+            <button type="button" className="btn primary big" style={{ marginTop: 12 }} onClick={closeMemberNotice}>我知道了</button>
           </div>
         </div>
       )}
@@ -1459,7 +1512,7 @@ export default function LiffV2() {
               <span className="nav-label">線上點餐</span>
             </button>
             {item('service', '服務', () => setTab('service'))}
-            {item('member', '會員中心', () => setTab('member'))}
+            {item('member', '會員中心', () => { closeMemberNotice(); setTab('member'); })}
           </nav>
         );
       })()}
@@ -1590,6 +1643,19 @@ button.chip{cursor:pointer}
 .avatar{border-radius:50%;border:3px solid var(--mist)}
 .notice{background:#fff;border-left:4px solid var(--terracotta);padding:16px;border-radius:16px;margin:0 0 16px;box-shadow:var(--soft)}
 .notice p{margin:0;line-height:1.55;font-size:15px}
+.memberNoticeBack{min-height:44px;padding:10px 14px;margin-top:2px}
+.memberNoticeTitle{font-size:22px;margin:16px 0 12px}
+.memberNoticeCard{padding:20px 18px}
+.memberNoticeCard h3{margin:20px 0 6px;color:var(--forest)}
+.memberNoticeCard h3:first-child{margin-top:0}
+.memberNoticeCard p{margin:0 0 8px;font-size:15px;line-height:1.7;color:rgba(31,41,37,.82)}
+.memberNoticeSign{margin-top:20px!important;padding-top:16px;border-top:1px solid var(--mist);color:var(--forest)!important;font-weight:700;line-height:1.6}
+.memberNoticeReturn{margin-top:4px}
+.memberNoticeEntryCard{padding:6px}
+.memberNoticeEntry{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:56px;border:0;border-radius:12px;background:transparent;padding:10px 12px;text-align:left;cursor:pointer;color:var(--ink)}
+.memberNoticeEntryText{display:flex;flex-direction:column;gap:2px;min-width:0}
+.memberNoticeEntryText strong{font-size:16px;line-height:1.35;color:var(--forest)}
+.memberNoticeChevron{flex:none;font-size:26px;line-height:1;color:var(--terracotta);font-weight:700}
 .loginBtn{display:block;width:100%;min-height:48px;margin-top:12px;padding:13px 18px;border:0;border-radius:12px;background:var(--terracotta);color:#fff;font-weight:700;font-size:16px;white-space:nowrap;cursor:pointer}
 .toast{position:fixed;left:50%;bottom:calc(160px + env(safe-area-inset-bottom));transform:translateX(-50%);background:rgba(31,41,37,.94);color:#fff;padding:12px 18px;border-radius:12px;z-index:30;max-width:88vw;text-align:center;box-shadow:var(--soft)}
 .sheetWrap{position:fixed;inset:0;background:rgba(31,41,37,.45);z-index:60;display:flex;align-items:flex-end;justify-content:center}
@@ -1687,4 +1753,20 @@ button.chip{cursor:pointer}
 .bottomBarBtn{flex:none;min-height:48px;border:0;border-radius:999px;background:#c96a3b;color:#fff;font-size:15px;font-weight:700;padding:12px 22px;cursor:pointer;white-space:nowrap}
 .bottomBarBtn:disabled{opacity:.45;cursor:not-allowed}
 @media (max-width:380px){.nav-label{font-size:10.5px}.balance{font-size:60px}.grid2{gap:10px}.productName{font-size:16px}.productRow{gap:12px;padding:14px}.productMedia{width:80px}.productPhoto{width:80px;height:76px}.slotGrid{grid-template-columns:repeat(3,1fr)}}
+
+.termsHint{margin:10px 0 0;text-align:center;font-size:12px;color:#7c8782;line-height:1.5}
+.termsInlineLink{display:inline;border:0;background:transparent;padding:0;min-height:0 !important;color:var(--forest);font-weight:600;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.memberFooter{margin-top:16px;padding-bottom:8px;display:flex;justify-content:center}
+.termsFooterBtn{display:inline-flex;align-items:center;gap:6px;border:0;background:transparent;color:#7c8782;font-size:13px;font-weight:500;padding:8px 14px;border-radius:999px;cursor:pointer}
+.termsFooterBtn:active{background:rgba(31,41,37,.06);color:var(--ink)}
+.termsSheetHead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
+.termsSheetHead h2{margin:0;font-size:18px}
+.termsCloseBtn{width:36px;height:36px;min-height:36px !important;border-radius:50%;border:0;background:rgba(31,41,37,.06);color:var(--ink);font-size:20px;line-height:1;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.termsSheetBody{max-height:60vh;overflow-y:auto;padding-right:4px}
+.termsBlock{padding:12px 0;border-bottom:1px solid rgba(31,41,37,.08)}
+.termsBlock:last-of-type{border-bottom:0}
+.termsBlock h3{margin:0 0 6px;font-size:15px;font-weight:700;color:var(--ink)}
+.termsBlock p{margin:0;font-size:13.5px;line-height:1.7;color:#4a5550}
+.termsMeta{margin-top:14px;padding:12px 14px;border-radius:12px;background:#f6f5f0;display:flex;flex-direction:column;gap:2px;font-size:12px;color:#6c7772}
+.termsMeta strong{color:var(--ink);font-size:13px}
 `;
