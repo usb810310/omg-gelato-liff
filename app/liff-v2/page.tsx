@@ -249,51 +249,19 @@ function pickupDayAvailable(hours: BusinessHours | null, day: PickupDay, at = ne
   return pickupSlots(hours, day, at, announcements).some((s) => !s.disabled) || (day === 'today' && canImmediatePickup(hours, at, announcements));
 }
 
-function NavIcon({ tab, active }: { tab: Tab; active: boolean }) {
-  // 五個圖示同一套規格：24 viewBox、26px 顯示、1.7 線寬、圓頭圓角，
-  // 選中只換深綠線＋陶土填色（尺寸不變，切換不跳）；未選中灰線。
-  const line = active ? '#173f35' : '#8a938e';
-  const accent = active ? '#d96f3d' : 'none';
-  const soft = active ? '#e8ebe5' : 'none';
-  const common = { width: 26, height: 26, viewBox: '0 0 24 24', fill: 'none', stroke: line, strokeWidth: 1.7, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true, className: 'navIconSvg' };
+function NavIcon({ tab }: { tab: 'home' | 'points' | 'service' | 'member' }) {
+  const common = { width: 22, height: 22, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.9, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true, className: 'nav-icon' };
   if (tab === 'home') return (
-    <svg {...common}>
-      <path fill={soft} d="M4.5 10.2 12 3.8l7.5 6.4v8.3a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 18.5Z" />
-      <path fill={accent} stroke="none" d="M9.8 20v-4.6a2.2 2.2 0 0 1 4.4 0V20Z" />
-      {!active && <path d="M9.8 20v-4.6a2.2 2.2 0 0 1 4.4 0V20" />}
-    </svg>
+    <svg {...common}><path d="M3 10.5 12 3l9 7.5" /><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5" /></svg>
   );
   if (tab === 'points') return (
-    <svg {...common}>
-      <circle cx="12" cy="12" r="8.2" fill={soft} />
-      <path stroke={active ? accent : line} d="M9.6 16.4V7.8h2.9a2.6 2.6 0 0 1 0 5.2H9.6" />
-    </svg>
-  );
-  if (tab === 'qr') return (
-    <svg {...common}>
-      <rect x="4" y="4" width="6.4" height="6.4" rx="1.6" fill={soft} />
-      <rect x="13.6" y="4" width="6.4" height="6.4" rx="1.6" fill={soft} />
-      <rect x="4" y="13.6" width="6.4" height="6.4" rx="1.6" fill={soft} />
-      <circle cx="7.2" cy="7.2" r="1.15" fill={active ? accent : line} stroke="none" />
-      <circle cx="16.8" cy="7.2" r="1.15" fill={active ? accent : line} stroke="none" />
-      <circle cx="7.2" cy="16.8" r="1.15" fill={active ? accent : line} stroke="none" />
-      <path stroke={active ? accent : line} d="M13.8 13.8h2.6v2.6h-2.6zM19.6 16.8v3.2h-3.2" />
-    </svg>
+    <svg {...common}><rect x="3" y="8" width="18" height="4" rx="1" /><path d="M12 8v13" /><path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7" /><path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5" /></svg>
   );
   if (tab === 'service') return (
-    <svg {...common}>
-      <path fill={soft} d="M4.6 16.4a7.4 7.4 0 0 1 14.8 0Z" />
-      <path stroke={active ? accent : line} d="M3 19.4h18" />
-      <path d="M12 9V7.4" />
-      <circle cx="12" cy="5.8" r="1.25" fill={active ? accent : 'none'} />
-    </svg>
+    <svg {...common}><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M7 9h10" /><path d="M7 13h6" /></svg>
   );
   return (
-    <svg {...common}>
-      <circle cx="12" cy="8.1" r="3.5" fill={soft} />
-      <path fill={soft} d="M5.2 19.6c1.3-3 3.8-4.5 6.8-4.5s5.5 1.5 6.8 4.5" />
-      {active && <circle cx="12" cy="8.1" r="1.15" fill={accent} stroke="none" />}
-    </svg>
+    <svg {...common}><circle cx="12" cy="8" r="4" /><path d="M4 20a8 8 0 0 1 16 0" /></svg>
   );
 }
 
@@ -321,6 +289,7 @@ export default function LiffV2() {
   // 深連結在 mount 後解析（SSR 沒有 window，useState initializer 讀 query
   // 會與 server HTML 不一致造成 hydration 問題、參數被丟掉回首頁）。
   const [tab, setTab] = useState<Tab>('home');
+  const [homeNav, setHomeNav] = useState<'home' | 'order'>('home');
   const [highlightOrderNo, setHighlightOrderNo] = useState('');
   const entryRef = useRef<URLSearchParams>(new URLSearchParams());
   const mainRef = useRef<HTMLElement | null>(null);
@@ -1317,6 +1286,7 @@ export default function LiffV2() {
             <h2>{profile?.displayName || '會員'}</h2>
             <p className="muted">{profile?.memberNo ? `會員編號 ${profile.memberNo}` : ''}</p>
             <p><strong>{balanceLabel} 點</strong>・兌換券 {vouchers.length} 張・訂單 {orders.length} 筆</p>
+            <button type="button" className="btn primary big" onClick={() => setTab('qr')}>會員碼（集點／兌換／取餐）</button>
           </article>
           <h2>個人資料</h2>
           <article className="card">
@@ -1469,14 +1439,30 @@ export default function LiffV2() {
         </div>
       )}
 
-      {!picking && !checkoutOpen && <nav className="nav">
-        {([['home', '首頁'], ['points', '點數兌換'], ['qr', '會員碼'], ['service', '服務'], ['member', '會員中心']] as [Tab, string][]).map(([key, label]) => (
-          <button key={key} type="button" aria-label={label} aria-current={tab === key ? 'page' : undefined} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
-            <span className="navIconSlot"><NavIcon tab={key} active={tab === key} /></span>
-            <span className={tab === key ? 'navLabel navLabelActive' : 'navLabel'} aria-hidden={tab === key}>{tab === key ? <span className="navDot" /> : label}</span>
+      {!picking && !checkoutOpen && (() => {
+        const activeNav = tab === 'home' ? homeNav : tab === 'qr' ? 'member' : tab;
+        const goHome = () => { setHomeNav('home'); setTab('home'); requestAnimationFrame(() => document.querySelector('.liffv2')?.scrollTo({ top: 0, behavior: 'smooth' })); };
+        const goOrder = () => { setHomeNav('order'); setTab('home'); setTimeout(() => document.getElementById('omg-order')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60); };
+        const item = (key: 'home' | 'points' | 'service' | 'member', label: string, onClick: () => void) => (
+          <button key={key} type="button" aria-label={label} aria-current={activeNav === key ? 'page' : undefined}
+            className={`nav-btn ${activeNav === key ? 'is-active' : ''}`} onClick={onClick}>
+            <NavIcon tab={key} /><span className="nav-label">{label}</span><span className="active-dot" />
           </button>
-        ))}
-      </nav>}
+        );
+        return (
+          <nav className="liff-bottom-nav" aria-label="主導覽列">
+            {item('home', '首頁', goHome)}
+            {item('points', '點數兌換', () => setTab('points'))}
+            <button type="button" aria-label="線上點餐" aria-current={activeNav === 'order' ? 'page' : undefined}
+              className={`nav-center-btn ${activeNav === 'order' ? 'is-active' : ''}`} onClick={goOrder}>
+              <span className="gelato-badge"><img src={OMG_LOGO} alt="線上點餐" className="gelato-img" /></span>
+              <span className="nav-label">線上點餐</span>
+            </button>
+            {item('service', '服務', () => setTab('service'))}
+            {item('member', '會員中心', () => setTab('member'))}
+          </nav>
+        );
+      })()}
     </main>
   );
 }
@@ -1560,7 +1546,7 @@ html,body{background:#f6f5f0}
 .btn.danger{background:#fdecea;color:#b3261e}
 .cardBtn{width:100%;min-height:44px;padding:12px;margin-top:10px;font-size:15px}
 .btn:disabled{opacity:.45;cursor:not-allowed}
-.submitBtn{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(94px + env(safe-area-inset-bottom));z-index:24;width:min(394px,calc(100vw - 36px));min-height:52px;margin-top:0;box-shadow:0 12px 30px rgba(217,111,61,.35)}
+.submitBtn{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(102px + env(safe-area-inset-bottom));z-index:24;width:min(394px,calc(100vw - 36px));min-height:52px;margin-top:0;box-shadow:0 12px 30px rgba(217,111,61,.35)}
 .submitBtn:disabled{opacity:.75}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .flavorChips{flex-wrap:nowrap;align-items:center;min-height:50px;overflow-x:auto;padding-bottom:6px;margin:0 -18px;padding-left:18px;padding-right:18px;scrollbar-width:none}
@@ -1629,15 +1615,23 @@ button.chip{cursor:pointer}
 .sheetSoldOutNote{text-align:center;margin:14px 0 0}
 .sheetFooter{flex:none;background:var(--paper);padding:12px 0 calc(16px + env(safe-area-inset-bottom));border-top:1px solid rgba(31,41,37,.1)}
 .sheetCancel{margin-top:8px;background:var(--mist);color:var(--forest)}
-/* 底部導航：fixed 釘在視窗底部；內容改在 .liffv2 內部捲動，
-   LINE 工具列伸縮不再改變視窗高度，導航不跟著跳。 */
-.nav{position:fixed;left:14px;right:14px;margin:0 auto;bottom:calc(10px + env(safe-area-inset-bottom));max-width:402px;height:66px;box-sizing:border-box;display:flex;background:#fff;border:1px solid rgba(31,41,37,.09);border-radius:22px;padding:5px;box-shadow:0 10px 28px rgba(31,41,37,.13);z-index:25}
-.nav button{flex:1 1 0;min-width:0;height:54px;min-height:54px;border:0;background:transparent;padding:4px 2px 3px;border-radius:16px;font-size:11.5px;font-weight:600;letter-spacing:.02em;color:#8a938e;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:2px;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation;transition:color .18s ease}
-.nav button.active{color:var(--forest)}
-.navIconSlot{width:30px;height:30px;flex:none;display:grid;place-items:center}
-.navIconSvg{display:block}
-.navLabel{height:14px;line-height:14px;white-space:nowrap;display:flex;align-items:center;justify-content:center}
-.navDot{width:4.5px;height:4.5px;border-radius:50%;background:var(--terracotta);display:block}
+/* 店主版底部導航：中央冰淇淋線上點餐；不用 backdrop-filter，避免 LINE 內捲動重繪跳動。 */
+.liff-bottom-nav{--nav-bg:rgba(255,255,255,.97);--nav-border:rgba(24,24,27,.08);--nav-inactive:#8e8e93;--nav-active:#18181b;position:fixed;left:0;right:0;margin:0 auto;bottom:0;z-index:50;display:grid;grid-template-columns:repeat(5,1fr);align-items:end;max-width:430px;height:calc(64px + env(safe-area-inset-bottom,0px));padding:6px 8px calc(8px + env(safe-area-inset-bottom,0px));background:var(--nav-bg);border-top:1px solid var(--nav-border);box-shadow:0 -6px 24px rgba(0,0,0,.04);user-select:none;-webkit-tap-highlight-color:transparent}
+.nav-btn,.nav-center-btn{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border:none;background:transparent;padding:2px 0;cursor:pointer;color:var(--nav-inactive);min-height:48px;transition:color .2s ease,transform .15s ease}
+.nav-btn:active{transform:scale(.92)}
+.nav-icon{width:22px;height:22px;transition:transform .22s cubic-bezier(.16,1,.3,1)}
+.nav-label{font-size:11px;font-weight:500;line-height:1.2;letter-spacing:.02em;white-space:nowrap}
+.nav-btn.is-active{color:var(--nav-active)}
+.nav-btn.is-active .nav-icon{transform:translateY(-1px);stroke-width:2.3}
+.nav-btn.is-active .nav-label,.nav-center-btn.is-active .nav-label{font-weight:700}
+.active-dot{width:4px;height:4px;border-radius:50%;background:var(--nav-active);opacity:0;transform:scale(0);transition:opacity .2s ease,transform .22s cubic-bezier(.16,1,.3,1)}
+.nav-btn.is-active .active-dot{opacity:1;transform:scale(1)}
+.nav-center-btn{margin-top:-22px;gap:4px}
+.gelato-badge{width:56px;height:56px;border-radius:50%;background:#fff;border:3px solid #fff;box-shadow:0 6px 18px rgba(0,0,0,.12),0 0 0 1px rgba(24,24,27,.06);display:flex;align-items:center;justify-content:center;overflow:hidden;transition:transform .22s cubic-bezier(.34,1.56,.64,1),box-shadow .22s ease}
+.gelato-img{width:82%;height:82%;object-fit:contain;display:block;pointer-events:none}
+.nav-center-btn:active .gelato-badge{transform:scale(.92)}
+.nav-center-btn.is-active{color:var(--nav-active)}
+.nav-center-btn.is-active .gelato-badge{transform:translateY(-2px) scale(1.04);box-shadow:0 10px 24px rgba(0,0,0,.16),0 0 0 2px var(--nav-active)}
 .highlight{outline:3px solid var(--terracotta);outline-offset:2px;background:#fdf1ea}
 .successSheet{text-align:center;padding-top:18px}
 .successTitle{font-size:28px;margin:8px 0 14px}
@@ -1688,9 +1682,9 @@ button.chip{cursor:pointer}
 .statusLine{display:flex;align-items:center;gap:8px;min-height:21px;margin:10px 2px 14px;font-size:14px;line-height:1.5;color:#6f655a}
 .statusDot{flex:none;width:9px;height:9px;border-radius:50%}
 .dotOpen{background:#2e7d4f}.dotSoon{background:var(--terracotta)}.dotPaused{background:#d96f3d}.dotClosed{background:#b8b0a4}.dotLoading{background:#d8d2c6}
-.bottomBar{position:fixed;left:14px;right:14px;margin:0 auto;bottom:calc(90px + env(safe-area-inset-bottom));z-index:24;max-width:402px;box-sizing:border-box;display:flex;align-items:center;gap:12px;background:#1c1917;color:#fff;border-radius:999px;padding:8px 8px 8px 22px;box-shadow:0 16px 36px rgba(28,25,23,.35)}
+.bottomBar{position:fixed;left:14px;right:14px;margin:0 auto;bottom:calc(98px + env(safe-area-inset-bottom));z-index:24;max-width:402px;box-sizing:border-box;display:flex;align-items:center;gap:12px;background:#1c1917;color:#fff;border-radius:999px;padding:8px 8px 8px 22px;box-shadow:0 16px 36px rgba(28,25,23,.35)}
 .bottomBarStatus{flex:1 1 auto;min-width:0;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bottomBarBtn{flex:none;min-height:48px;border:0;border-radius:999px;background:#c96a3b;color:#fff;font-size:15px;font-weight:700;padding:12px 22px;cursor:pointer;white-space:nowrap}
 .bottomBarBtn:disabled{opacity:.45;cursor:not-allowed}
-@media (max-width:380px){.nav button{font-size:11px}.balance{font-size:60px}.grid2{gap:10px}.productName{font-size:16px}.productRow{gap:12px;padding:14px}.productMedia{width:80px}.productPhoto{width:80px;height:76px}.slotGrid{grid-template-columns:repeat(3,1fr)}}
+@media (max-width:380px){.nav-label{font-size:10.5px}.balance{font-size:60px}.grid2{gap:10px}.productName{font-size:16px}.productRow{gap:12px;padding:14px}.productMedia{width:80px}.productPhoto{width:80px;height:76px}.slotGrid{grid-template-columns:repeat(3,1fr)}}
 `;
