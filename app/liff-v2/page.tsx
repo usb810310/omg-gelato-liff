@@ -1036,7 +1036,7 @@ export default function LiffV2() {
             <img className="homeBrandLogo" src={OMG_LOGO} alt="OMG On My Gelato" />
             <div className="homeBrandText">
               <strong>OMG! GELATO</strong>
-              <span>羅東和平門市</span>
+              <span>義式冰淇淋專賣店</span>
             </div>
           </div>
           <button
@@ -1205,6 +1205,7 @@ export default function LiffV2() {
                   setPicked([]);
                 }}
               >
+                {p.label && <span className="homeProductBadge">{p.label}</span>}
                 <span className="homeProductMedia">
                   <ProductPhoto
                     key={`${p.id}:${p.imageUrl}`}
@@ -1212,7 +1213,6 @@ export default function LiffV2() {
                     imgClassName="productPhoto"
                     placeholderClassName="productPlaceholder"
                   />
-                  {p.label && <span className="homeProductBadge">{p.label}</span>}
                 </span>
 
                 <span className="homeProductBody">
@@ -2138,11 +2138,11 @@ button.chip{cursor:pointer}
 .homeFlavorTag{padding:6px 11px;border-radius:999px;background:#f4f5f0;color:var(--ink);font-size:13px;font-weight:600;line-height:1.2}
 .homeFlavorTag.is-soldout{background:#f7f7f5;color:#a5ada9;text-decoration:line-through;font-weight:500}
 .homeProductList{display:flex;flex-direction:column;gap:12px;margin-bottom:16px}
-.homeProductCard{width:100%;display:flex;align-items:stretch;gap:12px;padding:12px;border-radius:18px;border:1px solid rgba(31,41,37,.06);background:#fff;box-shadow:0 4px 14px rgba(31,41,37,.04);text-align:left;cursor:pointer;transition:transform .14s ease,box-shadow .14s ease}
+.homeProductCard{position:relative;overflow:hidden;width:100%;display:flex;align-items:stretch;gap:12px;padding:12px;border-radius:18px;border:1px solid rgba(31,41,37,.06);background:#fff;box-shadow:0 4px 14px rgba(31,41,37,.04);text-align:left;cursor:pointer;transition:transform .14s ease,box-shadow .14s ease}
 .homeProductCard:active{transform:scale(.985);box-shadow:0 2px 8px rgba(31,41,37,.05)}
 .homeProductMedia{position:relative;width:88px;height:88px;flex:0 0 88px;border-radius:14px;overflow:hidden;background:#f4f5f0}
 .homeProductMedia .productPhoto,.homeProductMedia .productPlaceholder{width:100%;height:100%}
-.homeProductBadge{position:absolute;top:6px;left:6px;padding:2px 7px;border-radius:999px;background:rgba(23,63,53,.9);color:#fff;font-size:10px;font-weight:700}
+.homeProductBadge{position:absolute;top:0;left:0;z-index:2;padding:3px 10px;border-radius:0 0 10px 0;background:var(--forest);color:#fff;font-size:10px;font-weight:700;line-height:1.25;letter-spacing:.03em}
 .homeProductBody{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:space-between;gap:4px}
 .homeProductTop{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
 .homeProductName{font-size:15.5px;font-weight:700;color:var(--ink)}
