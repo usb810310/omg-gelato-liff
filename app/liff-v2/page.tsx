@@ -288,6 +288,9 @@ async function postJson(path: string, body: unknown) {
 }
 
 
+// 首次打開強制閱讀同意：同意紀錄存 localStorage（此裝置/瀏覽器），版本變更改 key 會重新跳出。
+const TERMS_VERSION = 'omg_liff_terms_v1';
+
 const MEMBER_TERMS = [
   { title: '會員辨認與紀錄', body: '我們用你的 LINE 帳號辨認會員，記錄訂單、點數與兌換券，方便取餐、集點和查詢紀錄。' },
   { title: '個人資料怎麼用', body: '你在會員中心填的姓氏與稱謂、手機、生日（Email 選填），只用來確認會員身分、核對取餐與提供會員服務，於會員存續期間保存，不會販售或用於無關推銷。線上付款由 LINE Pay 處理，本店不會留存您的信用卡號。' },
@@ -341,7 +344,8 @@ export default function LiffV2() {
   const [qrScannedAt, setQrScannedAt] = useState(0);
   const [qrUsedAt, setQrUsedAt] = useState(0);
   const [noticesOpen, setNoticesOpen] = useState(false);
-  const [termsOpen, setTermsOpen] = useState(false); // 會員使用說明與隱私權聲明抽屜（歡迎卡深連結 notice=1／會員中心入口）
+  const [termsOpen, setTermsOpen] = useState(false); // 會員使用說明與隱私權聲明抽屜（首次強制同意／歡迎卡深連結 notice=1／會員中心入口）
+  const [termsAgreed, setTermsAgreed] = useState(true); // 先視為已同意，避免已同意者閃一下抽屜；mount 後檢查 localStorage
   const [noticesSeenAt, setNoticesSeenAt] = useState(0);
   const seenPointsRef = useRef<Set<string> | null>(null);
   const seenOrdersRef = useRef<Map<string, string> | null>(null);
@@ -382,6 +386,17 @@ export default function LiffV2() {
     try { setNoticesSeenAt(Number(localStorage.getItem(noticesSeenKey(profile.userId)) || 0)); }
     catch { setNoticesSeenAt(0); }
   }, [profile?.userId]);
+
+  // 首次檢查：此裝置還沒同意過條款就自動跳出抽屜，同意前不能關閉。
+  useEffect(() => {
+    try {
+      const agreed = localStorage.getItem(TERMS_VERSION) === '1';
+      setTermsAgreed(agreed);
+      if (!agreed) setTermsOpen(true);
+    } catch {
+      // 瀏覽器阻擋 localStorage 時不卡住畫面
+    }
+  }, []);
 
   // 小卡深連結：mount 後、liff.init 前先套用 tab/orderNo（effect 依宣告順序執行）。
   useEffect(() => {
@@ -699,6 +714,7 @@ export default function LiffV2() {
 
   // 關閉說明頁時清掉深連結還原紀錄，避免下次開 LIFF 又被帶回說明頁。
   const closeMemberNotice = () => {
+    if (!termsAgreed) return; // 首次未同意前不能關閉（點背景/導航都不行）
     setTermsOpen(false);
     entryRef.current.delete('notice');
     try {
@@ -706,6 +722,17 @@ export default function LiffV2() {
       if (saved && new URLSearchParams(saved).get('notice')) sessionStorage.removeItem(ENTRY_KEY);
     } catch { /* ignore */ }
     requestAnimationFrame(() => mainRef.current?.scrollTo({ top: 0 }));
+  };
+
+  const handleAgreeTerms = () => {
+    try { localStorage.setItem(TERMS_VERSION, '1'); } catch { /* 忽略儲存錯誤 */ }
+    setTermsAgreed(true);
+    setTermsOpen(false);
+    entryRef.current.delete('notice');
+    try {
+      const saved = sessionStorage.getItem(ENTRY_KEY);
+      if (saved && new URLSearchParams(saved).get('notice')) sessionStorage.removeItem(ENTRY_KEY);
+    } catch { /* ignore */ }
   };
 
   const manualLogin = () => {
@@ -1365,12 +1392,12 @@ export default function LiffV2() {
 
 
       {termsOpen && (
-        <div className="sheetWrap" onClick={closeMemberNotice}>
+        <div className="sheetWrap" onClick={() => { if (termsAgreed) closeMemberNotice(); }}>
           <div className="sheet" role="dialog" aria-modal="true" aria-label="會員使用說明與隱私權聲明" onClick={(e) => e.stopPropagation()}>
             <div className="sheetHandle" aria-hidden="true" />
             <div className="termsSheetHead">
               <h2>會員使用說明與隱私權聲明</h2>
-              <button type="button" className="termsCloseBtn" aria-label="關閉" onClick={closeMemberNotice}>×</button>
+              {termsAgreed && <button type="button" className="termsCloseBtn" aria-label="關閉" onClick={closeMemberNotice}>×</button>}
             </div>
             <div className="sheetBody termsSheetBody">
               {MEMBER_TERMS.map((item) => (
@@ -1378,7 +1405,7 @@ export default function LiffV2() {
               ))}
               <footer className="termsMeta"><strong>On My Gelato</strong><span>宜蘭縣羅東鎮大新里和平路 79 號</span><span>最後更新：2026 年 12 月</span></footer>
             </div>
-            <button type="button" className="btn primary big" style={{ marginTop: 12 }} onClick={closeMemberNotice}>我知道了</button>
+            <button type="button" className="btn primary big" style={{ marginTop: 12 }} onClick={termsAgreed ? closeMemberNotice : handleAgreeTerms}>{termsAgreed ? '我知道了' : '我已閱讀並同意'}</button>
           </div>
         </div>
       )}
