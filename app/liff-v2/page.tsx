@@ -6,7 +6,8 @@
 // 取餐時間：店休隔天開店前不可預訂今日，連續營業可預訂明天（店主 2026-12-18）。
 // 付款：現場付款／LINE Pay 擇一；推播只留下單完成小卡一則。
 // 營業狀態文案照 2026-12-17 統一文案表（七狀態），在本檔把 lib 的 label 對照轉換，不改 lib。
-// 小卡深連結：?tab=service&orderNo=...（查看訂單）、?tab=qr（會員碼；舊 ?tab=payment 亦相容）。
+// 小卡深連結：?tab=service&orderNo=...（查看訂單）、?tab=qr（會員碼；舊 ?tab=payment 亦相容）、
+// ?tab=member&notice=1（會員使用說明，歡迎卡第三顆按鈕與會員中心底部入口共用）。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import liff from '@line/liff';
@@ -147,7 +148,8 @@ function pickupInfoLabel(o: Order) {
 
 
 // ---- 深連結解析（小卡）----
-// 直接參數：/liff-v2?tab=service&orderNo=WEB-XXX、?tab=qr（舊 ?tab=payment 亦可）
+// 直接參數：/liff-v2?tab=service&orderNo=WEB-XXX、?tab=qr（舊 ?tab=payment 亦可）、
+// /liff-v2?tab=member&notice=1（會員使用說明）
 // LIFF URL 參數會被包進 liff.state（例如 %2F%3Ftab%3Dservice），一併解析；
 // liff.init 的二次跳轉或登入跳轉可能吃掉 query，因此 mount 後、init 前先解析，
 // 並存 sessionStorage，登入回來（redirectUri 不能帶參數，否則與 Callback URL
@@ -173,8 +175,8 @@ function entryParams(): { params: URLSearchParams; fromUrl: boolean } {
   merge(window.location.search);
   const state = params.get('liff.state');
   if (state) { try { merge(decodeURIComponent(state)); } catch { merge(state); } }
-  if (window.location.hash.includes('tab=')) merge(window.location.hash);
-  const fromUrl = params.has('tab') || params.has('orderNo') || params.has('payment');
+  if (window.location.hash.includes('tab=') || window.location.hash.includes('notice=')) merge(window.location.hash);
+  const fromUrl = params.has('tab') || params.has('orderNo') || params.has('payment') || params.has('notice');
   if (!fromUrl) {
     try { const saved = sessionStorage.getItem(ENTRY_KEY); if (saved) merge(saved); } catch { /* ignore */ }
   }
@@ -328,6 +330,7 @@ export default function LiffV2() {
   const [qrScannedAt, setQrScannedAt] = useState(0);
   const [qrUsedAt, setQrUsedAt] = useState(0);
   const [noticesOpen, setNoticesOpen] = useState(false);
+  const [memberNoticeOpen, setMemberNoticeOpen] = useState(false); // 會員使用說明檢視（會員中心底部入口／深連結 notice=1）
   const [noticesSeenAt, setNoticesSeenAt] = useState(0);
   const seenPointsRef = useRef<Set<string> | null>(null);
   const seenOrdersRef = useRef<Map<string, string> | null>(null);
@@ -374,11 +377,12 @@ export default function LiffV2() {
     const { params, fromUrl } = entryParams();
     entryRef.current = params;
     const target = tabFromParam(params.get('tab'));
-    if (target) setTab(target);
+    if (params.get('notice') === '1') { setTab('member'); setMemberNoticeOpen(true); }
+    else if (target) setTab(target);
     else if (params.get('orderNo') || params.get('orderId')) setTab('service');
     setHighlightOrderNo(params.get('orderNo') || params.get('orderId') || '');
     try {
-      if (fromUrl && (params.get('tab') || params.get('orderNo'))) {
+      if (fromUrl && (params.get('tab') || params.get('orderNo') || params.get('notice'))) {
         sessionStorage.setItem(ENTRY_KEY, params.toString());
       } else if (!fromUrl) {
         sessionStorage.removeItem(ENTRY_KEY);
@@ -559,7 +563,7 @@ export default function LiffV2() {
           if (canAutoLogin && Date.now() - lastTry > 60000) {
             sessionStorage.setItem('omg-liff-auto-login-at', String(Date.now()));
             // 保存深連結（tab/orderNo），登入回來後還原到小卡指定的分頁
-            if (entryRef.current.get('tab') || entryRef.current.get('orderNo')) sessionStorage.setItem(ENTRY_KEY, entryRef.current.toString());
+            if (entryRef.current.get('tab') || entryRef.current.get('orderNo') || entryRef.current.get('notice')) sessionStorage.setItem(ENTRY_KEY, entryRef.current.toString());
             if (!cancelled) setStatus('正在自動登入 LINE…');
             liff.login({ redirectUri: `${window.location.origin}/liff-v2` });
             return;
@@ -682,8 +686,19 @@ export default function LiffV2() {
   useEffect(() => { if (!highlightOrderNo) mainRef.current?.scrollTo({ top: 0 }); }, [tab, highlightOrderNo]);
   useEffect(() => { const t = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(t); }, []);
 
+  // 關閉說明頁時清掉深連結還原紀錄，避免下次開 LIFF 又被帶回說明頁。
+  const closeMemberNotice = () => {
+    setMemberNoticeOpen(false);
+    entryRef.current.delete('notice');
+    try {
+      const saved = sessionStorage.getItem(ENTRY_KEY);
+      if (saved && new URLSearchParams(saved).get('notice')) sessionStorage.removeItem(ENTRY_KEY);
+    } catch { /* ignore */ }
+    requestAnimationFrame(() => mainRef.current?.scrollTo({ top: 0 }));
+  };
+
   const manualLogin = () => {
-    if (entryRef.current.get('tab') || entryRef.current.get('orderNo')) { try { sessionStorage.setItem(ENTRY_KEY, entryRef.current.toString()); } catch { /* ignore */ } }
+    if (entryRef.current.get('tab') || entryRef.current.get('orderNo') || entryRef.current.get('notice')) { try { sessionStorage.setItem(ENTRY_KEY, entryRef.current.toString()); } catch { /* ignore */ } }
     // redirectUri 必須與 LINE Login channel 已註冊的 Callback URL 完全一致，
     // 未註冊的網域（新 Preview）按下去仍會 400，需先在 LINE Developers 加入。
     liff.login({ redirectUri: `${window.location.origin}/liff-v2` });
@@ -1279,7 +1294,31 @@ export default function LiffV2() {
         </section>
       )}
 
-      {tab === 'member' && (
+      {tab === 'member' && memberNoticeOpen && (
+        <section className="tabTop">
+          <button type="button" className="btn memberNoticeBack" onClick={closeMemberNotice}>‹ 返回會員中心</button>
+          <h2 className="memberNoticeTitle">會員使用說明</h2>
+          <article className="card memberNoticeCard">
+            <h3>會員辨認與紀錄</h3>
+            <p>我們用你的 LINE 帳號辨認會員，記錄訂單、點數與兌換券，方便取餐、集點和查詢紀錄。</p>
+            <h3>個人資料怎麼用</h3>
+            <p>你在會員中心填的姓氏與先生／小姐稱呼、手機、生日（電子信箱選填），只用來確認會員身分和提供會員服務，不會賣給別人，也不會拿去做跟 OMG 無關的推銷。</p>
+            <h3>查詢、更正與刪除</h3>
+            <p>想查詢、更正或停止使用、刪除會員資料，隨時跟店家說。刪除後點數與兌換券會一併失效且無法復原，店家會先跟你確認再處理。</p>
+            <h3>點數與兌換</h3>
+            <p>獨享杯回饋 10 點、雙重奏回饋 12 點，分享盒與茶品不回饋。兌換券：獨享杯 100 點、雙重奏 120 點；半價券：獨享杯 50 點、雙重奏 60 點。點數可持續累積。</p>
+            <p>現場付款在 POS 結帳後入點，LINE Pay 在付款成功後入點。</p>
+            <h3>舊 LINE 集點卡轉移</h3>
+            <p>舊 LINE 集點卡 1 章 = 10 點，一個 LINE 帳號只能轉一次。轉移時店員會核對並核銷舊卡。</p>
+            <h3>取消訂單</h3>
+            <p>取消訂單是申請，由店家確認同意後才取消。已付款訂單請從 LIFF 訂單卡申請，店家同意後會自動退款。</p>
+            <p className="memberNoticeSign">On My Gelato<br />宜蘭縣羅東鎮大新里和平路 79 號</p>
+          </article>
+          <button type="button" className="btn big memberNoticeReturn" onClick={closeMemberNotice}>返回會員中心</button>
+        </section>
+      )}
+
+      {tab === 'member' && !memberNoticeOpen && (
         <section className="tabTop">
           <article className="card center">
             {profile?.pictureUrl && <img className="avatar" src={profile.pictureUrl} alt="" width={72} height={72} />}
@@ -1306,6 +1345,12 @@ export default function LiffV2() {
             <label className="fieldLabel">生日<input className="input" type="date" value={memberForm.birthday} onChange={(e) => setMemberForm((f) => ({ ...f, birthday: e.target.value }))} /></label>
             <label className="fieldLabel">Email（選填）<input className="input" type="email" value={memberForm.email} maxLength={120} placeholder="選填" onChange={(e) => setMemberForm((f) => ({ ...f, email: e.target.value }))} /></label>
             <button className="btn primary big" disabled={savingProfile || !profile} onClick={() => void saveMemberProfile()}>{savingProfile ? '儲存中…' : profileReward.claimed ? '儲存個人資料' : `儲存並領取 ${profileReward.points} 點`}</button>
+          </article>
+          <article className="card memberNoticeEntryCard">
+            <button type="button" className="memberNoticeEntry" onClick={() => { setMemberNoticeOpen(true); requestAnimationFrame(() => mainRef.current?.scrollTo({ top: 0 })); }}>
+              <span className="memberNoticeEntryText"><strong>會員使用說明</strong><span className="muted">個人資料、點數與取消訂單說明</span></span>
+              <span className="memberNoticeChevron" aria-hidden="true">›</span>
+            </button>
           </article>
         </section>
       )}
@@ -1459,7 +1504,7 @@ export default function LiffV2() {
               <span className="nav-label">線上點餐</span>
             </button>
             {item('service', '服務', () => setTab('service'))}
-            {item('member', '會員中心', () => setTab('member'))}
+            {item('member', '會員中心', () => { closeMemberNotice(); setTab('member'); })}
           </nav>
         );
       })()}
@@ -1590,6 +1635,19 @@ button.chip{cursor:pointer}
 .avatar{border-radius:50%;border:3px solid var(--mist)}
 .notice{background:#fff;border-left:4px solid var(--terracotta);padding:16px;border-radius:16px;margin:0 0 16px;box-shadow:var(--soft)}
 .notice p{margin:0;line-height:1.55;font-size:15px}
+.memberNoticeBack{min-height:44px;padding:10px 14px;margin-top:2px}
+.memberNoticeTitle{font-size:22px;margin:16px 0 12px}
+.memberNoticeCard{padding:20px 18px}
+.memberNoticeCard h3{margin:20px 0 6px;color:var(--forest)}
+.memberNoticeCard h3:first-child{margin-top:0}
+.memberNoticeCard p{margin:0 0 8px;font-size:15px;line-height:1.7;color:rgba(31,41,37,.82)}
+.memberNoticeSign{margin-top:20px!important;padding-top:16px;border-top:1px solid var(--mist);color:var(--forest)!important;font-weight:700;line-height:1.6}
+.memberNoticeReturn{margin-top:4px}
+.memberNoticeEntryCard{padding:6px}
+.memberNoticeEntry{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:56px;border:0;border-radius:12px;background:transparent;padding:10px 12px;text-align:left;cursor:pointer;color:var(--ink)}
+.memberNoticeEntryText{display:flex;flex-direction:column;gap:2px;min-width:0}
+.memberNoticeEntryText strong{font-size:16px;line-height:1.35;color:var(--forest)}
+.memberNoticeChevron{flex:none;font-size:26px;line-height:1;color:var(--terracotta);font-weight:700}
 .loginBtn{display:block;width:100%;min-height:48px;margin-top:12px;padding:13px 18px;border:0;border-radius:12px;background:var(--terracotta);color:#fff;font-weight:700;font-size:16px;white-space:nowrap;cursor:pointer}
 .toast{position:fixed;left:50%;bottom:calc(160px + env(safe-area-inset-bottom));transform:translateX(-50%);background:rgba(31,41,37,.94);color:#fff;padding:12px 18px;border-radius:12px;z-index:30;max-width:88vw;text-align:center;box-shadow:var(--soft)}
 .sheetWrap{position:fixed;inset:0;background:rgba(31,41,37,.45);z-index:60;display:flex;align-items:flex-end;justify-content:center}

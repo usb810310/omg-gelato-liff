@@ -490,8 +490,12 @@ function resultButton() {
 }
 
 // 加入好友歡迎 Flex 卡：深綠標頭＋奶油底（與取消/訂單卡同套），文案照
-// 店主 2026-12-19 原稿，{Nickname} 代入好友顯示名稱。按鈕一律關鍵字
-// （message action），點了走免費 Reply，不用 uri 開頁。
+// 店主 2026-12-19 原稿，{Nickname} 代入好友顯示名稱。按鈕排版照店主
+// 2026-12-19 指示：「會員使用說明」獨立一列，下方「查看口味」「線上預訂」
+// 兩顆並排；後兩顆是關鍵字（message action），點了走免費 Reply；
+// 「會員使用說明」是店主提議的例外，用 uri action 開 LIFF 說明頁深連結
+// （getLiffV2Url 既有寫法：正式站走公開 LIFF 連結、endpoint /liff-v2，
+// Preview 直連 Preview /liff-v2），不送訊息、不扣推播額度。
 function welcomeFlexCard(nickname: string): ReplyMessage {
   const greeting = nickname ? `Hello, ${nickname} 🤩` : 'Hello 🤩';
   const paragraph = (text: string, margin: string) => ({
@@ -530,8 +534,14 @@ function welcomeFlexCard(nickname: string): ReplyMessage {
         type: 'box', layout: 'vertical', paddingAll: '12px', spacing: 'sm',
         backgroundColor: '#FAF6EF',
         contents: [
-          { type: 'button', style: 'primary', height: 'md', color: '#173F35', action: messageAction('今日口味', '今日口味') },
-          { type: 'button', style: 'secondary', height: 'md', action: messageAction('點餐', '點餐') },
+          { type: 'button', style: 'secondary', height: 'md', action: { type: 'uri', label: '會員使用說明', uri: getLiffV2Url({ tab: 'member', notice: '1' }) } },
+          {
+            type: 'box', layout: 'horizontal', spacing: 'sm',
+            contents: [
+              { type: 'button', style: 'primary', height: 'md', flex: 1, color: '#173F35', action: messageAction('查看口味', '今日口味') },
+              { type: 'button', style: 'primary', height: 'md', flex: 1, color: '#D96F3D', action: messageAction('線上預訂', '點餐') },
+            ],
+          },
         ],
       },
     },
