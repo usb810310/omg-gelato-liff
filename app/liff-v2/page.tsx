@@ -1616,7 +1616,7 @@ button.chip{cursor:pointer}
 .sheetFooter{flex:none;background:var(--paper);padding:12px 0 calc(16px + env(safe-area-inset-bottom));border-top:1px solid rgba(31,41,37,.1)}
 .sheetCancel{margin-top:8px;background:var(--mist);color:var(--forest)}
 /* 店主版底部導航：中央冰淇淋線上點餐；不用 backdrop-filter，避免 LINE 內捲動重繪跳動。 */
-.liff-bottom-nav{--nav-bg:rgba(255,255,255,.97);--nav-border:rgba(24,24,27,.08);--nav-inactive:#8e8e93;--nav-active:#18181b;position:fixed;left:0;right:0;margin:0 auto;bottom:0;z-index:50;display:grid;grid-template-columns:repeat(5,1fr);align-items:end;max-width:430px;height:calc(64px + env(safe-area-inset-bottom,0px));padding:6px 8px calc(8px + env(safe-area-inset-bottom,0px));background:var(--nav-bg);border-top:1px solid var(--nav-border);box-shadow:0 -6px 24px rgba(0,0,0,.04);user-select:none;-webkit-tap-highlight-color:transparent}
+.liff-bottom-nav{--nav-bg:rgba(246,245,240,.97);--nav-border:rgba(31,41,37,.08);--nav-inactive:#7c8782;--nav-active:#173f35;border-radius:22px 22px 0 0;position:fixed;left:0;right:0;margin:0 auto;bottom:0;z-index:50;display:grid;grid-template-columns:repeat(5,1fr);align-items:end;max-width:430px;height:calc(64px + env(safe-area-inset-bottom,0px));padding:6px 8px calc(8px + env(safe-area-inset-bottom,0px));background:var(--nav-bg);border-top:1px solid var(--nav-border);box-shadow:0 -6px 24px rgba(0,0,0,.04);user-select:none;-webkit-tap-highlight-color:transparent}
 .nav-btn,.nav-center-btn{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border:none;background:transparent;padding:2px 0;cursor:pointer;color:var(--nav-inactive);min-height:48px;transition:color .2s ease,transform .15s ease}
 .nav-btn:active{transform:scale(.92)}
 .nav-icon{width:22px;height:22px;transition:transform .22s cubic-bezier(.16,1,.3,1)}
@@ -1630,8 +1630,8 @@ button.chip{cursor:pointer}
 .gelato-badge{width:56px;height:56px;border-radius:50%;background:#fff;border:3px solid #fff;box-shadow:0 6px 18px rgba(0,0,0,.12),0 0 0 1px rgba(24,24,27,.06);display:flex;align-items:center;justify-content:center;overflow:hidden;transition:transform .22s cubic-bezier(.34,1.56,.64,1),box-shadow .22s ease}
 .gelato-img{width:82%;height:82%;object-fit:contain;display:block;pointer-events:none}
 .nav-center-btn:active .gelato-badge{transform:scale(.92)}
-.nav-center-btn.is-active{color:var(--nav-active)}
-.nav-center-btn.is-active .gelato-badge{transform:translateY(-2px) scale(1.04);box-shadow:0 10px 24px rgba(0,0,0,.16),0 0 0 2px var(--nav-active)}
+.nav-center-btn.is-active{color:#d96f3d}
+.nav-center-btn.is-active .gelato-badge{transform:translateY(-2px) scale(1.04);box-shadow:0 10px 24px rgba(217,111,61,.24),0 0 0 2px #d96f3d}
 .highlight{outline:3px solid var(--terracotta);outline-offset:2px;background:#fdf1ea}
 .successSheet{text-align:center;padding-top:18px}
 .successTitle{font-size:28px;margin:8px 0 14px}

@@ -11,6 +11,7 @@ import { getShopStatus, type BusinessHours } from '@/lib/business-hours';
 import { MEMBER_REWARD_OPTIONS, type MemberRewardType } from '@/lib/member-rewards';
 import { getPaymentDisplayStatus, isOrderCancelled, isOrderRefunded, isOrderRejected, isOrderTerminal } from '@/lib/order-status';
 import styles from './page.module.css';
+import { OMG_LOGO } from './liff-v2/product-images';
 
 // ====== 每日動態主題與按鈕設定 ======
 const dailyData = [
@@ -1147,10 +1148,22 @@ export default function Home() {
       </section>
 
       <nav className={styles.appDock} aria-label="主要導覽">
-        <button type="button" onClick={() => switchTab('home')} className={activeTab === 'home' ? styles.dockActive : ''}><span>⌂</span><small>今日</small></button>
-        <button type="button" onClick={openMenu} className={`${styles.dockOrderButton} ${activeTab === 'menu' ? styles.dockOrderActive : ''}`}><span>✦</span><small>點餐</small></button>
-        <button type="button" onClick={() => switchTab('orders')} className={activeTab === 'orders' ? styles.dockActive : ''}><span>◷</span><small>訂單查看</small></button>
-        <button type="button" onClick={() => switchTab('member')} className={activeTab === 'member' ? styles.dockActive : ''}><span>◒</span><small>OMG會員</small></button>
+        <button type="button" onClick={() => switchTab('home')} className={activeTab === 'home' ? styles.dockActive : ''}>
+          <svg className={styles.dockIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M3 10.5 12 3l9 7.5" /><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5" /></svg>
+          <small>今日</small><i className={styles.dockDot} />
+        </button>
+        <button type="button" onClick={openMenu} className={`${styles.dockOrderButton} ${activeTab === 'menu' ? styles.dockOrderActive : ''}`}>
+          <span className={styles.dockLogoBadge}><img src={OMG_LOGO} alt="線上點餐" className={styles.dockLogoImg} /></span>
+          <small>點餐</small>
+        </button>
+        <button type="button" onClick={() => switchTab('orders')} className={activeTab === 'orders' ? styles.dockActive : ''}>
+          <svg className={styles.dockIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" /><rect x="9" y="3" width="6" height="4" rx="1" /><path d="M9 12h6" /><path d="M9 16h4" /></svg>
+          <small>訂單查看</small><i className={styles.dockDot} />
+        </button>
+        <button type="button" onClick={() => switchTab('member')} className={activeTab === 'member' ? styles.dockActive : ''}>
+          <svg className={styles.dockIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="8" r="4" /><path d="M4 20a8 8 0 0 1 16 0" /></svg>
+          <small>OMG會員</small><i className={styles.dockDot} />
+        </button>
       </nav>
 
       {memberDialog && <div className={styles.memberDialogOverlay} onMouseDown={(event) => { if (event.target === event.currentTarget) closeMemberDialog(); }}>
