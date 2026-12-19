@@ -1029,18 +1029,32 @@ export default function LiffV2() {
   return (
     <main className="liffv2" ref={mainRef}>
       <style>{CSS}</style>
-      {tab === 'home' && (<header className="pageHead">
-        <div className="pageHeadRow">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img className="brandLogo" src={OMG_LOGO} alt="OMG On My Gelato" />
-          <span className="brandName"><strong>OMG</strong><span className="brandSub">On My Gelato</span></span>
-          <span className="pageHeadSpacer" />
-          <button type="button" className="bellBtn" aria-label={unreadNotices ? `事件通知，${unreadNotices} 封未讀` : '事件通知'} onClick={openNotices}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9" /><path d="M10 20a2.2 2.2 0 0 0 4 0" /></svg><span>通知</span>
-            {unreadNotices > 0 && <span className="bellBadge">{unreadNotices > 9 ? '9+' : unreadNotices}</span>}
+      {tab === 'home' && (
+        <header className="homeStickyHeader">
+          <div className="homeBrandGroup">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img className="homeBrandLogo" src={OMG_LOGO} alt="OMG On My Gelato" />
+            <div className="homeBrandText">
+              <strong>OMG! GELATO</strong>
+              <span>羅東和平門市</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="homeBellBtn"
+            aria-label={unreadNotices ? `事件通知，${unreadNotices} 封未讀` : '事件通知'}
+            onClick={openNotices}
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9" />
+              <path d="M10 20a2.2 2.2 0 0 0 4 0" />
+            </svg>
+            {unreadNotices > 0 && (
+              <span className="homeBellBadge">{unreadNotices > 9 ? '9+' : unreadNotices}</span>
+            )}
           </button>
-        </div>
-      </header>)}
+        </header>
+      )}
       {status && <div className="notice"><p>{status}</p>{needsLogin && <button className="loginBtn" onClick={manualLogin}>使用 LINE 登入</button>}</div>}
       {toast && <div className="toast">{toast}</div>}
       {noticesOpen && (
@@ -1093,38 +1107,139 @@ export default function LiffV2() {
       )}
 
       {tab === 'home' && (
-        <section className="homeSection">
-          <p className="statusLine" role="status">
-            <span className={`statusDot ${!hoursLoaded ? 'dotLoading' : shop.kind === 'open' ? 'dotOpen' : shop.kind === 'before-open' ? 'dotSoon' : shop.kind === 'after-close' || shop.kind === 'unknown' ? 'dotClosed' : 'dotPaused'}`} aria-hidden="true" />
-            <span>{!hoursLoaded ? '確認營業時間中…' : `${shop.label}${shop.detail ? `・${shop.detail}` : ''}`}</span>
-          </p>
-          <nav className="catNav" aria-label="點餐分類">
-            <button type="button" onClick={() => document.getElementById('omg-flavors')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>今日口味</button>
-            <button type="button" onClick={() => document.getElementById('omg-order')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>線上點餐</button>
-            {cart.length > 0 && <button type="button" onClick={() => document.getElementById('omg-cart')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>購物車（{cart.reduce((sum, i) => sum + i.qty, 0)}）</button>}
-          </nav>
-          <h2 id="omg-flavors">今日口味</h2>
-          <div className="chips flavorChips">{!flavorsLoaded ? <p className="muted">確認今日口味中…</p> : flavors.length ? flavors.map((f) => (
-            <span key={f.id} className={`chip ${f.soldOut && shop.isOpen ? 'soldout' : ''}`}>{f.name}{f.soldOut && shop.isOpen ? '・售完' : ''}</span>
-          )) : <p className="muted">今日口味尚未上架</p>}</div>
-          <div className="sectionRow" id="omg-order"><h2>線上點餐</h2><span className="sectionNote">{linePayEnabled ? '現場付款 / LINE Pay' : '現場付款'}</span></div>
-          <div className="productList">
-          {products.map((p) => (
-            <button key={p.id} type="button" className="card productRow productCardBtn" disabled={submitting}
-              aria-label={`${p.name}，點此選口味`} onClick={() => { setPicking(p); setPicked([]); }}>
-              {p.label ? <span className="cardLabel">{p.label}</span> : null}<span className="productMedia"><ProductPhoto key={`${p.id}:${p.imageUrl}`} product={p} imgClassName="productPhoto" placeholderClassName="productPlaceholder" /></span>
-              <span className="productBody">
-                <span className="productTop">
-                  <strong className="productName">{p.name}</strong>
-                  <span className="price">${p.price}</span>
-                </span>
-                <span className="muted productDesc">{p.desc || flavorNeedLabel(p)}{p.grams > 0 ? <>・<span className="nowrap"><strong className="grams">{p.grams}g ±</strong></span></> : ''}{p.note ? `・${p.note}` : ''}{p.points > 0 ? <span className="nowrap">・回饋 {p.points} 點</span> : ''}</span>
-                <span className="productFooter">
-                  <span className="productHint">{p.name.includes('雙重奏') ? '立即搭配 →' : p.name.includes('分享盒') ? '組裝分享盒 →' : '選口味 →'}</span>
-                </span>
-              </span>
+        <section className="homeSection homeAppPage">
+          <div className="homeStatusBanner" role="status">
+            <div className="homeStatusLeft">
+              <span
+                className={`statusDot ${
+                  !hoursLoaded
+                    ? 'dotLoading'
+                    : shop.kind === 'open'
+                      ? 'dotOpen'
+                      : shop.kind === 'before-open'
+                        ? 'dotSoon'
+                        : shop.kind === 'after-close' || shop.kind === 'unknown'
+                          ? 'dotClosed'
+                          : 'dotPaused'
+                }`}
+                aria-hidden="true"
+              />
+              <div className="homeStatusText">
+                <strong>{!hoursLoaded ? '確認營業時間中…' : shop.label}</strong>
+                {hoursLoaded && shop.detail && <span>{shop.detail}</span>}
+              </div>
+            </div>
+            <span className="homePayBadge">
+              {linePayEnabled ? 'LINE Pay / 現場付款' : '現場付款'}
+            </span>
+          </div>
+
+          <nav className="homeSegment" aria-label="點餐分類">
+            <button
+              type="button"
+              onClick={() => document.getElementById('omg-flavors')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+            >
+              今日口味
             </button>
-          ))}
+            <button
+              type="button"
+              onClick={() => document.getElementById('omg-order')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+            >
+              線上點餐
+            </button>
+            {cart.length > 0 && (
+              <button
+                type="button"
+                className="is-cart"
+                onClick={() => document.getElementById('omg-cart')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+              >
+                購物車 ({cart.reduce((sum, i) => sum + i.qty, 0)})
+              </button>
+            )}
+          </nav>
+
+          <div className="homeBlockHead" id="omg-flavors">
+            <h2>今日口味</h2>
+            {flavorsLoaded && flavors.length > 0 && (
+              <span className="homeCountPill">
+                {flavors.filter((f) => !(f.soldOut && shop.isOpen)).length} 款供應中
+              </span>
+            )}
+          </div>
+
+          <div className="homeFlavorCard">
+            {!flavorsLoaded ? (
+              <p className="muted" style={{ margin: 0 }}>確認今日口味中…</p>
+            ) : flavors.length ? (
+              <div className="homeFlavorGrid">
+                {flavors.map((f) => {
+                  const isSoldOut = f.soldOut && shop.isOpen;
+                  return (
+                    <span key={f.id} className={`homeFlavorTag ${isSoldOut ? 'is-soldout' : ''}`}>
+                      {f.name}
+                      {isSoldOut ? '・售完' : ''}
+                    </span>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="muted" style={{ margin: 0 }}>今日口味尚未上架</p>
+            )}
+          </div>
+
+          <div className="homeBlockHead" id="omg-order">
+            <h2>線上點餐</h2>
+            <span className="homeSubNote">點擊品項選擇口味</span>
+          </div>
+
+          <div className="homeProductList">
+            {products.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className="homeProductCard"
+                disabled={submitting}
+                aria-label={`${p.name}，點此選口味`}
+                onClick={() => {
+                  setPicking(p);
+                  setPicked([]);
+                }}
+              >
+                <span className="homeProductMedia">
+                  <ProductPhoto
+                    key={`${p.id}:${p.imageUrl}`}
+                    product={p}
+                    imgClassName="productPhoto"
+                    placeholderClassName="productPlaceholder"
+                  />
+                  {p.label && <span className="homeProductBadge">{p.label}</span>}
+                </span>
+
+                <span className="homeProductBody">
+                  <span className="homeProductTop">
+                    <strong className="homeProductName">{p.name}</strong>
+                    <span className="homeProductPrice">${p.price}</span>
+                  </span>
+
+                  <span className="homeProductDesc">
+                    {p.desc || flavorNeedLabel(p)}
+                    {p.grams > 0 ? <>・<strong className="grams">{p.grams}g ±</strong></> : ''}
+                    {p.note ? `・${p.note}` : ''}
+                  </span>
+
+                  <span className="homeProductFoot">
+                    {p.points > 0 ? (
+                      <span className="homePointsTag">回饋 {p.points} 點</span>
+                    ) : (
+                      <span />
+                    )}
+                    <span className="homePickPill">
+                      {p.name.includes('雙重奏') ? '搭配口味' : p.name.includes('分享盒') ? '組裝盒子' : '選口味'} ›
+                    </span>
+                  </span>
+                </span>
+              </button>
+            ))}
           </div>
           {cart.length > 0 && (
             <article className="card cartCard" id="omg-cart">
@@ -1994,4 +2109,47 @@ button.chip{cursor:pointer}
 .iosTagReward{padding:3px 8px;border-radius:999px;background:#fdf1ea;color:var(--terracotta);font-size:12px;font-weight:700}
 .iosTagDone{padding:3px 8px;border-radius:999px;background:#eaf3ee;color:var(--forest);font-size:12px;font-weight:600}
 .iosChevron{font-size:18px;color:#b2bbb6;line-height:1}
+.homeAppPage{animation:tabFadeIn .18s ease-out}
+.homeStickyHeader{position:sticky;top:-20px;z-index:25;margin:-20px -18px 12px;padding:12px 18px 10px;background:rgba(246,245,240,.9);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-bottom:1px solid rgba(31,41,37,.06);display:flex;align-items:center;justify-content:space-between}
+.homeBrandGroup{display:flex;align-items:center;gap:10px}
+.homeBrandLogo{width:34px;height:34px;border-radius:50%;object-fit:contain;background:#fff;padding:2px;box-shadow:0 2px 8px rgba(31,41,37,.08)}
+.homeBrandText{display:flex;flex-direction:column;line-height:1.15}
+.homeBrandText strong{font-size:15px;font-weight:800;letter-spacing:.04em;color:var(--forest)}
+.homeBrandText span{font-size:11px;color:#7c8782;font-weight:500}
+.homeBellBtn{position:relative;width:38px;height:38px;min-height:38px !important;border-radius:50%;border:1px solid rgba(31,41,37,.08);background:#fff;color:var(--ink);display:flex;align-items:center;justify-content:center;cursor:pointer;transition:transform .12s ease}
+.homeBellBtn:active{transform:scale(.92)}
+.homeBellBadge{position:absolute;top:-2px;right:-2px;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:var(--terracotta);color:#fff;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;border:2px solid #f6f5f0}
+.homeStatusBanner{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border-radius:16px;background:#fff;border:1px solid rgba(31,41,37,.06);box-shadow:0 2px 10px rgba(31,41,37,.03);margin-bottom:12px}
+.homeStatusLeft{display:flex;align-items:center;gap:10px;min-width:0}
+.homeStatusText{display:flex;flex-direction:column;gap:1px;min-width:0}
+.homeStatusText strong{font-size:13.5px;font-weight:700;color:var(--ink)}
+.homeStatusText span{font-size:11.5px;color:#7c8782;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.homePayBadge{flex-shrink:0;padding:4px 9px;border-radius:999px;background:#f4f5f0;color:var(--forest);font-size:11px;font-weight:600}
+.homeSegment{display:flex;gap:6px;padding:4px;border-radius:14px;background:rgba(31,41,37,.06);margin-bottom:18px}
+.homeSegment button{flex:1;min-height:36px !important;border:0;border-radius:10px;background:transparent;color:#55615c;font-size:13px;font-weight:600;cursor:pointer;transition:background .15s ease,color .15s ease}
+.homeSegment button:active{background:#fff;color:var(--ink);box-shadow:0 2px 6px rgba(31,41,37,.08)}
+.homeSegment button.is-cart{background:var(--forest);color:#fff}
+.homeBlockHead{display:flex;align-items:center;justify-content:space-between;margin:0 2px 10px;scroll-margin-top:72px}
+.homeBlockHead h2{margin:0;font-size:16px;font-weight:800;color:var(--ink)}
+.homeCountPill{padding:3px 9px;border-radius:999px;background:#eaf3ee;color:var(--forest);font-size:11.5px;font-weight:700}
+.homeSubNote{font-size:12px;color:#7c8782}
+.homeFlavorCard{background:#fff;border-radius:18px;padding:14px;border:1px solid rgba(31,41,37,.06);box-shadow:0 2px 10px rgba(31,41,37,.03);margin-bottom:20px}
+.homeFlavorGrid{display:flex;flex-wrap:wrap;gap:7px}
+.homeFlavorTag{padding:6px 11px;border-radius:999px;background:#f4f5f0;color:var(--ink);font-size:13px;font-weight:600;line-height:1.2}
+.homeFlavorTag.is-soldout{background:#f7f7f5;color:#a5ada9;text-decoration:line-through;font-weight:500}
+.homeProductList{display:flex;flex-direction:column;gap:12px;margin-bottom:16px}
+.homeProductCard{width:100%;display:flex;align-items:stretch;gap:12px;padding:12px;border-radius:18px;border:1px solid rgba(31,41,37,.06);background:#fff;box-shadow:0 4px 14px rgba(31,41,37,.04);text-align:left;cursor:pointer;transition:transform .14s ease,box-shadow .14s ease}
+.homeProductCard:active{transform:scale(.985);box-shadow:0 2px 8px rgba(31,41,37,.05)}
+.homeProductMedia{position:relative;width:88px;height:88px;flex:0 0 88px;border-radius:14px;overflow:hidden;background:#f4f5f0}
+.homeProductMedia .productPhoto,.homeProductMedia .productPlaceholder{width:100%;height:100%}
+.homeProductBadge{position:absolute;top:6px;left:6px;padding:2px 7px;border-radius:999px;background:rgba(23,63,53,.9);color:#fff;font-size:10px;font-weight:700}
+.homeProductBody{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:space-between;gap:4px}
+.homeProductTop{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.homeProductName{font-size:15.5px;font-weight:700;color:var(--ink)}
+.homeProductPrice{font-size:16px;font-weight:800;color:var(--forest)}
+.homeProductDesc{font-size:12px;color:#7c8782;line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.homeProductFoot{display:flex;align-items:center;justify-content:space-between;margin-top:4px}
+.homePointsTag{padding:2px 8px;border-radius:999px;background:#fdf1ea;color:var(--terracotta);font-size:11px;font-weight:700}
+.homePickPill{padding:4px 10px;border-radius:999px;background:#f4f5f0;color:var(--forest);font-size:12px;font-weight:700}
+
 `;
