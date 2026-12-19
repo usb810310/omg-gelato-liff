@@ -18,6 +18,9 @@ import { getPaymentDisplayStatus } from '@/lib/order-status';
 // 取消以外的自訂提醒關鍵字仍寫入 pos/lineKeywordMessages 供 POS 提醒：
 // pos/settings/lineKeywordAlert 的 title / body / keywords，未設定時用預設。
 // 其他關鍵字用 Reply API 回覆；非關鍵字訊息不回覆，避免干擾客服對話。
+// 加入好友（follow 事件）歡迎 Flex 卡（店主 2026-12-19 文案）：Reply API
+// 回覆，不扣推播額度。上正式前須關閉 LINE 官方帳號內建「加入好友的
+// 歡迎訊息」，否則客人會收到兩次歡迎。
 // 自訂關鍵字回覆（pos/settings/keywordReplies，POS 端維護）：內建功能
 // 關鍵字全部沒命中才讀、才比對，所以與內建重複（或包含內建字串）的
 // 自訂條目永遠不會觸發，內建優先。命中一樣走免費 Reply API。
@@ -104,6 +107,29 @@ async function replyMessages(replyToken: string, messages: ReplyMessage[]) {
 
 async function replyText(replyToken: string, text: string) {
   await replyMessages(replyToken, [{ type: 'text', text, quickReply: quickReply() }]);
+}
+
+// 加入好友歡迎卡代入好友顯示名稱（{Nickname}）。查不到就用不帶名字的
+// 招呼，絕不因查 profile 失敗而不回歡迎卡。
+async function fetchDisplayName(lineUserId: string): Promise<string> {
+  const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
+  if (!token || !lineUserId) return '';
+  try {
+    const response = await fetch(
+      `https://api.line.me/v2/bot/profile/${encodeURIComponent(lineUserId)}`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(3000),
+      },
+    );
+    if (!response.ok) return '';
+    const profile = await response.json().catch(() => ({}));
+    return typeof profile?.displayName === 'string'
+      ? profile.displayName.trim().slice(0, 50)
+      : '';
+  } catch {
+    return '';
+  }
 }
 
 async function flavorsText() {
@@ -463,6 +489,55 @@ function resultButton() {
   return { label: '查詢取消結果', action: messageAction('查詢取消結果', '取消結果') };
 }
 
+// 加入好友歡迎 Flex 卡：深綠標頭＋奶油底（與取消/訂單卡同套），文案照
+// 店主 2026-12-19 原稿，{Nickname} 代入好友顯示名稱。按鈕一律關鍵字
+// （message action），點了走免費 Reply，不用 uri 開頁。
+function welcomeFlexCard(nickname: string): ReplyMessage {
+  const greeting = nickname ? `Hello, ${nickname} 🤩` : 'Hello 🤩';
+  const paragraph = (text: string, margin: string) => ({
+    type: 'text', text, size: 'sm', color: '#4A4238', wrap: true, margin, lineSpacing: '4px',
+  });
+  return {
+    type: 'flex',
+    altText: `${greeting} 感謝您加入好友，現在支援線上預訂自取囉！`,
+    contents: {
+      type: 'bubble', size: 'mega',
+      body: {
+        type: 'box', layout: 'vertical', paddingAll: '0px', spacing: 'none',
+        backgroundColor: '#FAF6EF',
+        contents: [
+          {
+            type: 'box', layout: 'vertical', paddingAll: '18px', spacing: 'none',
+            backgroundColor: '#173F35',
+            contents: [
+              { type: 'text', text: 'OMG! ON MY GELATO', size: 'xxs', weight: 'bold', color: '#C9A227', wrap: false },
+              { type: 'text', text: greeting, size: 'xl', weight: 'bold', color: '#FFFFFF', wrap: true, margin: 'md' },
+              { type: 'text', text: '感謝您加入好友 ❤️', size: 'md', weight: 'bold', color: '#BFD3C9', wrap: true, margin: 'sm' },
+            ],
+          },
+          {
+            type: 'box', layout: 'vertical', paddingAll: '18px', spacing: 'none',
+            contents: [
+              paragraph('現在支援線上預訂自取囉！', 'none'),
+              paragraph('直接點選畫面最下方選單，就能查看今日口味並完成下單，時間到再來店取餐即可 🍨', 'md'),
+              paragraph('若有其他需求，歡迎點選左下角鍵盤圖示傳訊與我們聯絡：', 'lg'),
+              paragraph('・以服務現場顧客為主，有空檔時會儘快回覆您，造成不便敬請見諒 🙏', 'sm'),
+            ],
+          },
+        ],
+      },
+      footer: {
+        type: 'box', layout: 'vertical', paddingAll: '12px', spacing: 'sm',
+        backgroundColor: '#FAF6EF',
+        contents: [
+          { type: 'button', style: 'primary', height: 'md', color: '#173F35', action: messageAction('今日口味', '今日口味') },
+          { type: 'button', style: 'secondary', height: 'md', action: messageAction('點餐', '點餐') },
+        ],
+      },
+    },
+  };
+}
+
 // LINE 傳「取消訂單」/「取消」：自動找最近一筆未付款、未可取餐訂單建申請，
 // POS 跳提醒等店家同意/拒絕；Reply Flex 卡片告知客人，不推播。防重複在
 // createCancelRequest 內（同一訂單已有 pending 申請就回 duplicate）。
@@ -772,6 +847,15 @@ export async function POST(request: Request) {
   let customRepliesPromise: Promise<CustomKeywordReply[]> | null = null;
 
   for (const event of events) {
+    // 加入好友：Reply 歡迎 Flex 卡（不扣推播額度）。官方內建歡迎訊息
+    // 須關閉，否則客人收到兩次（見檔頭註記）。
+    if (event.type === 'follow') {
+      if (event.replyToken) {
+        const nickname = await fetchDisplayName(event.source?.userId || '');
+        await replyMessages(event.replyToken, [welcomeFlexCard(nickname)]);
+      }
+      continue;
+    }
     if (event.type !== 'message' || event.message?.type !== 'text') continue;
     const text = (event.message.text || '').trim();
     if (!text) continue;
